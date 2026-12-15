@@ -17,12 +17,14 @@ export function DocumentPage() {
   const [language, setLanguage] = useState<'fr' | 'es' | 'it'>('fr')
   const [textMode, setTextMode] = useState<'printed' | 'handwritten'>('printed')
   const [quality, setQuality] = useState<'clear' | 'degraded'>('clear')
+  const [preprocessingProfile, setPreprocessingProfile] = useState<'' | 'clean_print' | 'degraded_print' | 'historical_handwritten' | 'low_contrast' | 'uneven_illumination' | 'structured_register'>('')
   const [templateId, setTemplateId] = useState('')
   const [selectedResult, setSelectedResult] = useState('')
   const documentQuery = useQuery({ queryKey: ['document', documentId], queryFn: () => api.document(documentId), enabled: !!documentId })
   const document = documentQuery.data
   const pagesQuery = useQuery({ queryKey: ['pages', documentId], queryFn: () => api.pages(documentId), enabled: !!document })
   const recognitionQuery = useQuery({ queryKey: ['recognition', documentId], queryFn: () => api.recognition(documentId), enabled: !!document, refetchInterval: 5000 })
+  const comparisonQuery = useQuery({ queryKey: ['recognition-comparison', documentId], queryFn: () => api.recognitionComparison(documentId), enabled: !!document })
   const projectAccess = me?.projects.find((item) => item.project_id === document?.project_id)
   const canRecognize = isAdmin || projectAccess?.permissions.includes('recognition.run') === true
   const canExtract = isAdmin || projectAccess?.permissions.includes('extraction.run') === true
@@ -51,7 +53,13 @@ export function DocumentPage() {
     await queryClient.invalidateQueries({ queryKey: ['document', documentId] }); await queryClient.invalidateQueries({ queryKey: ['pages', documentId] })
     notify(`Rendered ${response.total_pages} pages.`, 'success')
   }, onError: (error) => notify(error.message, 'error') })
-  const recognize = useMutation({ mutationFn: () => api.recognize(documentId, { language, text_mode: textMode, quality, batch_size: 1 }), onSuccess: (job) => {
+  const assess = useMutation({ mutationFn: () => api.assessPageQuality(currentPage!.id), onSuccess: async (response) => {
+    setPreprocessingProfile(response.recommended_profile as typeof preprocessingProfile)
+    await queryClient.invalidateQueries({ queryKey: ['pages', documentId] })
+    notify(`Page quality assessed. Recommended profile: ${response.recommended_profile.replaceAll('_', ' ')}.`, 'success')
+  }, onError: (error) => notify(error.message, 'error') })
+  const recognize = useMutation({ mutationFn: () => api.recognize(documentId, { language, text_mode: textMode, quality, batch_size: 1,
+    ...(preprocessingProfile ? { preprocessing_profile: preprocessingProfile } : {}) }), onSuccess: (job) => {
     addRecentJob(job.job_id); navigate(`/processing?job=${encodeURIComponent(job.job_id)}`)
   }, onError: (error) => notify(error.message, 'error') })
   const extract = useMutation({ mutationFn: () => api.queueExtraction(documentId, templateId), onSuccess: (job) => {
@@ -72,6 +80,16 @@ export function DocumentPage() {
           {canRecognize && <div className="doc-action-controls"><select aria-label="Recognition language" value={language} onChange={(event) => setLanguage(event.target.value as 'fr' | 'es' | 'it')}><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option></select>
             <select aria-label="Recognition mode" value={textMode} onChange={(event) => setTextMode(event.target.value as 'printed' | 'handwritten')}><option value="printed">Printed</option><option value="handwritten">Handwritten</option></select>
             <select aria-label="Print quality" value={quality} onChange={(event) => setQuality(event.target.value as 'clear' | 'degraded')}><option value="clear">Clear print</option><option value="degraded">Degraded print</option></select>
+            <select aria-label="Preprocessing profile" value={preprocessingProfile} onChange={(event) => setPreprocessingProfile(event.target.value as typeof preprocessingProfile)}>
+              <option value="">Automatic / no override</option>
+              <option value="clean_print">Clean printed</option>
+              <option value="degraded_print">Degraded printed</option>
+              <option value="historical_handwritten">Historical handwritten</option>
+              <option value="low_contrast">Low contrast</option>
+              <option value="uneven_illumination">Uneven illumination</option>
+              <option value="structured_register">Structured register</option>
+            </select>
+            {currentPage && <button className="button button-quiet" onClick={() => assess.mutate()} disabled={assess.isPending}>{assess.isPending ? 'Assessing…' : 'Assess quality'}</button>}
             <button className="button button-secondary" onClick={() => recognize.mutate()} disabled={recognize.isPending || textMode === 'handwritten'} title={textMode === 'handwritten' ? 'Baseline segmentation is not configured' : undefined}><WandSparkles size={15} />Recognize</button>
           </div>}{canExtract && approvedTemplates.length > 0 && <div className="doc-action-controls"><select aria-label="Extraction template" value={templateId} onChange={(event) => setTemplateId(event.target.value)}><option value="">Choose approved template</option>{approvedTemplates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
             <button className="button button-primary" disabled={!templateId || extract.isPending || !recognition.some((item) => item.status === 'completed' && item.text.trim())} title={!recognition.some((item) => item.status === 'completed' && item.text.trim()) ? 'Complete non-empty recognition before extraction' : undefined} onClick={() => extract.mutate()}>Extract records</button></div>}
@@ -94,6 +112,23 @@ export function DocumentPage() {
                 {(result.raw_predictions ?? []).map((raw, index) => { const item = raw as { engine?: string; model_id?: string; confidence?: number | null; text?: string; error?: string | null }
                   return <div key={index} className="prediction-row"><b>{item.engine}</b><span>{item.model_id}</span><small>{item.error || item.text || 'Empty prediction'}{item.confidence != null ? ` · ${item.confidence.toFixed(3)}` : ''}</small></div> })}</details>}
             </> : <EmptyState title="No recognition yet">Render the page, then start a recognition job.</EmptyState>}
+          {currentPage?.quality_assessment && <div className="quality-assessment-panel">
+            <b>Page quality assessment</b>
+            <small>{currentPage.preprocessing_profile?.replaceAll('_', ' ') ?? 'Profile not selected'}</small>
+            <div className="quality-grid">
+              <span>Sharpness: {(currentPage.quality_assessment as { sharpness?: { state?: string } }).sharpness?.state ?? 'Unavailable'}</span>
+              <span>Contrast: {(currentPage.quality_assessment as { contrast?: { state?: string } }).contrast?.state ?? 'Unavailable'}</span>
+              <span>Illumination: {(currentPage.quality_assessment as { illumination?: { state?: string } }).illumination?.state ?? 'Unavailable'}</span>
+              <span>Handwriting: {(currentPage.quality_assessment as { layout?: { handwriting?: { prediction?: string } } }).layout?.handwriting?.prediction ?? 'Unknown'}</span>
+            </div>
+          </div>}
+          {comparisonQuery.data && <details className="provenance-details">
+            <summary>Recognition alternatives</summary>
+            {comparisonQuery.data.pages.filter((item) => item.page_id === currentPage?.id).map((item) => <div key={item.recognition_result_id}>
+              <p>Selected: {item.selected_engine ?? 'None'} · {item.selected_text || 'No text'}</p>
+              <small>{JSON.stringify(item.comparison ?? { uncertainty: 'unavailable' })}</small>
+            </div>)}
+          </details>}
           <div className="side-panel-heading side-panel-secondary"><div><span className="eyebrow">Structured extraction</span><h2>Records</h2></div></div>
           {records.data?.items.length ? records.data.items.map((record) => <Link key={record.id} className="document-record-link" to={`/verify/${record.id}`}>
             <span><b>Record {record.record_index + 1}</b><small>{record.fields ? Object.keys(record.fields).length : 0} values · {record.model_name ?? 'Local extraction'}</small></span><StatusPill status={record.review_status} /></Link>)

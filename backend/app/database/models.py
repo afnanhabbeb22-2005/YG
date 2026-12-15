@@ -180,6 +180,10 @@ class DocumentPage(Base):
         String(50), default="pending"
     )
 
+    quality_assessment: Mapped[dict | None] = mapped_column(JSONB)
+    preprocessing_profile: Mapped[str | None] = mapped_column(String(50))
+    quality_assessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 
 # 4. Client guidelines
 class Guideline(Base):
@@ -353,6 +357,7 @@ class RecognitionRecord(Base):
     routing_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     processing_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    comparison: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ExtractionResult(Base):
@@ -374,6 +379,7 @@ class ExtractionResult(Base):
     review_status: Mapped[str] = mapped_column(String(30), nullable=False, default="machine_draft")
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    validation_results: Mapped[dict | None] = mapped_column(JSONB)
 
     __mapper_args__ = {"version_id_col": version}
 

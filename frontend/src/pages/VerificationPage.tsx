@@ -68,6 +68,15 @@ export function VerificationPage() {
     {conflict && <div className="callout-warning conflict-banner" role="alert"><AlertTriangle size={17} /><span>This record changed elsewhere. Your field drafts are still open. Reload the current record when ready.</span>
       <button className="button button-small button-secondary" onClick={() => { setConflict(false); void invalidate() }}>Reload current version</button></div>}
     {!canReview && <div className="callout-info"><LockKeyhole size={15} />Your role can inspect this record but cannot change review state.</div>}
+    {record.validation_results && <div className="quality-assessment-panel">
+      <b>Extraction validation summary</b>
+      <div className="quality-grid">
+        <span>Fields: {(record.validation_results as { field_count?: number }).field_count ?? 0}</span>
+        <span>Missing: {(record.validation_results as { missing_count?: number }).missing_count ?? 0}</span>
+        <span>Unsupported: {(record.validation_results as { unsupported_count?: number }).unsupported_count ?? 0}</span>
+        <span>Ambiguous/conflicting: {(record.validation_results as { ambiguous_count?: number }).ambiguous_count ?? 0}</span>
+      </div>
+    </div>}
     <div className="verification-split">
       <div className="verification-image-column">
         {pagesQuery.isLoading ? <LoadingBlock rows={5} /> : pagesQuery.isError ? <ErrorState error={pagesQuery.error} onRetry={() => void pagesQuery.refetch()} />

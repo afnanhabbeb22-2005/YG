@@ -2,7 +2,7 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from sqlalchemy.orm import Session
@@ -35,7 +35,8 @@ router = APIRouter(
 )
 def preprocess_page(
     page_id: UUID,
-    db: Session = Depends(get_db)
+    profile: str | None = Query(default=None),
+    db: Session = Depends(get_db),
 ):
 
     page = db.get(DocumentPage, page_id)
@@ -50,7 +51,8 @@ def preprocess_page(
 
         return preprocessing_service.preprocess_page(
             db=db,
-            page_id=page_id
+            page_id=page_id,
+            profile=profile,
         )
 
     except HTTPException:

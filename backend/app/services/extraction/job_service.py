@@ -126,12 +126,32 @@ class ExtractionJobService:
         for item in output["records"]:
             old = db.scalar(select(ExtractionResult).where(ExtractionResult.job_id == job_id,
                                                             ExtractionResult.record_index == item["record_index"]))
+            validation_fields = {}
+            for field_id, field in item["fields"].items():
+                status = field.get("status", "missing")
+                validation_fields[field_id] = {
+                    "status": status,
+                    "issues": field.get("issues", []),
+                    "evidence_count": len(field.get("evidence", [])),
+                    "human_verified": bool(field.get("human_verified", False)),
+                }
+            validation_results = {
+                "record_index": item["record_index"],
+                "field_count": len(validation_fields),
+                "missing_count": sum(value["status"] == "missing" for value in validation_fields.values()),
+                "unsupported_count": sum(value["status"] == "unsupported" for value in validation_fields.values()),
+                "ambiguous_count": sum(value["status"] in {"ambiguous", "conflicting"} for value in validation_fields.values()),
+                "fields": validation_fields,
+            }
             if old is None:
                 db.add(ExtractionResult(job_id=job_id, document_id=document_id, template_id=template.id,
                                         template_version=template.version, record_index=item["record_index"],
                                         fields=item["fields"], human_verified=False,
+                                        validation_results=validation_results,
                                         model_provider=output["model_provider"], model_name=output["model_name"],
                                         model_error=item.get("model_error")))
+            else:
+                old.validation_results = validation_results
         job.progress = 100; job.status = "completed"; job.current_stage = "completed"
         job.completed_at = datetime.now(timezone.utc); db.commit()
         return job

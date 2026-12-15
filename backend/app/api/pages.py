@@ -201,3 +201,40 @@ def get_page_image(
         path=image_path,
         media_type="image/png"
     )
+
+
+@router.post("/pages/{page_id}/quality", summary="Assess a historical document page")
+def assess_page_quality(page_id: UUID, db: Session = Depends(get_db)):
+    page = db.get(DocumentPage, page_id)
+    if page is None:
+        raise HTTPException(404, "Page not found")
+    from datetime import datetime, timezone
+    from app.services.quality_assessment import quality_assessment
+    assessment = quality_assessment.assess_relative(page.image_path)
+    page.quality_assessment = assessment
+    page.quality_assessed_at = datetime.now(timezone.utc)
+    if page.preprocessing_profile is None:
+        page.preprocessing_profile = assessment["recommended_profile"]
+    db.commit()
+    db.refresh(page)
+    return {
+        "page_id": str(page.id),
+        "quality_assessment": page.quality_assessment,
+        "recommended_profile": assessment["recommended_profile"],
+        "preprocessing_profile": page.preprocessing_profile,
+    }
+
+
+@router.get("/pages/{page_id}/quality", summary="Read persisted page quality assessment")
+def get_page_quality(page_id: UUID, db: Session = Depends(get_db)):
+    page = db.get(DocumentPage, page_id)
+    if page is None:
+        raise HTTPException(404, "Page not found")
+    if page.quality_assessment is None:
+        raise HTTPException(404, "Page has not been assessed")
+    return {
+        "page_id": str(page.id),
+        "quality_assessment": page.quality_assessment,
+        "preprocessing_profile": page.preprocessing_profile,
+        "quality_assessed_at": page.quality_assessed_at,
+    }

@@ -254,3 +254,6 @@ input:disabled, textarea:disabled, select:disabled { color: #82908f; background:
 .bulk-monitor b { font-size: 10px; color: var(--muted); }
 .bulk-monitor span { font-size: 13px; }
 @media (max-width: 680px) { .bulk-workflow-head { align-items: stretch; flex-direction: column; } .bulk-workflow-head .field-label { min-width: 0; } .bulk-history-row { grid-template-columns: 1fr; } }
+.quality-assessment-panel { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.quality-assessment-panel small { color: var(--muted); }
+.quality-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; color: var(--muted); font-size: 11px; }

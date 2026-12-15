@@ -27,6 +27,8 @@ All routes are local FastAPI endpoints under `/api`. OCR/LLM processing uses exi
 
 Field results retain machine `raw_value`, `normalized_value`, status, issues, candidates, model/extraction provenance and a separate `review` object. Evidence contains source recognition-result ID, page ID, source region/line ID when available, exact quote, geometry/polygon where stored, coordinate-space label, original page dimensions when readable, engine and model. Granularity is explicitly `page`, `region`, or `line`; absent coordinates/dimensions are `null`, never synthesized. Validation status distinguishes exact, normalized, ambiguous and unsupported matches. Evidence may refer to several spans/pages.
 
+Milestone 7C persists a machine-readable `validation_results` summary on every extraction record. It reports field count, missing/unsupported/ambiguous counts and per-field status, issues, evidence count and human-verification state. Validation is evidence-preserving and does not infer unsupported document values.
+
 ## Review contract
 
 `POST /extraction-results/{result_id}/fields/{field_id}/review` accepts `{action, expected_version, value?, candidate_index?, evidence?, notes?}`. Actions: `approve`, `edit`, `reject`, `missing`, `illegible`, `ambiguous`, `select_candidate`, `reopen`. Corrected values must pass template type/constraints and cite valid source quotes belonging to that document. Stale `expected_version` returns HTTP 409; invalid evidence/values return 422. Model values remain unchanged; reviewer decisions are stored separately.

@@ -11,6 +11,7 @@ from app.database.connection import redis_client
 from app.services.ocr.contract import RecognitionRequest
 from app.services.ocr.recognition_service import recognition_service
 from app.services.storage import storage_service
+from app.services.ocr.comparison_service import recognition_comparison_service
 
 
 class RecognitionJobService:
@@ -105,13 +106,15 @@ class RecognitionJobService:
                 request = RecognitionRequest(image_path=image, language=config["language"],
                                              text_mode=config["text_mode"], engine=config.get("engine"),
                                              model=config.get("model"), batch_size=config.get("batch_size", 1),
-                                             segmentation_path=segmentation)
+                                             segmentation_path=segmentation,
+                                             preprocessing_profile=config.get("preprocessing_profile"))
                 result = recognition_service.recognize(request, quality=config.get("quality", "clear"))
                 values = dict(language=result.language, text_mode=result.text_mode, status=result.status,
                               text=result.text, selected_engine=result.selected_engine, model_id=result.model_id,
                               engine_version=result.engine_version, confidence=result.confidence,
                               geometry=result.geometry, raw_predictions=result.to_dict()["raw_predictions"],
                               review_required=True, routing_reason=result.routing_reason,
+                              comparison=recognition_comparison_service.compare(result.to_dict()["raw_predictions"]),
                               processing_seconds=result.processing_seconds)
                 if existing:
                     for key, value in values.items():

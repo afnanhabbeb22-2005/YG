@@ -37,6 +37,9 @@ class DocumentPageResponse(BaseModel):
     raw_text: str | None = None
 
     status: str
+    quality_assessment: dict | None = None
+    preprocessing_profile: str | None = None
+    quality_assessed_at: datetime | None = None
 
     model_config = ConfigDict(
         from_attributes=True

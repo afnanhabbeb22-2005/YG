@@ -31,6 +31,8 @@ The endpoint returns HTTP 202 with `job_id`, queued status, and progress. Jobs a
 
 Every result is flagged for human review. The `raw_predictions` array records all attempted engines, raw engine payloads, model IDs, versions, confidence scores, errors, and geometry. Tesseract word boxes and Paddle text-region boxes are stored in page coordinates when the request uses an offset crop.
 
+Milestone 7C adds persisted page-quality assessment at `POST /api/pages/{page_id}/quality`, preprocessing profiles in the page-preprocessing request, profile-aware recognition routing and `GET /api/documents/{document_id}/recognition/comparison`. Quality and layout values include measurement methods. Handwriting and layout predictions remain unknown when reliable data is unavailable. Engine comparisons preserve alternatives and disagreement counts; they do not synthesize missing text.
+
 ## Local model configuration
 
 The Windows bundle is discovered under `models/`. Optional overrides are `TESSERACT_EXE` and `TESSDATA_DIR`. Paddle runs through `models/.venv-paddle/Scripts/python.exe` (`PADDLE_PYTHON` override), observed at PaddleOCR/PaddlePaddle 3.2.0. Its persistent worker caches detection and recognition models and uses JSON request/response files in `storage/temp/paddle_bridge` so runtime logs cannot corrupt the protocol. Kraken defaults to `Ubuntu-24.04`, user `affu`, and `/home/affu/historical-ai-envs/kraken/bin/python`; override with `KRAKEN_WSL_DISTRO`, `KRAKEN_WSL_USER`, and `KRAKEN_WSL_PYTHON`. Observed versions are Kraken 6.0.3, Torch 2.7.1 CPU, and Pillow 13.0.0. The persistent WSL worker caches loaded models and closes when the worker shuts down. Kraken requires a valid per-page baseline segmentation JSON.

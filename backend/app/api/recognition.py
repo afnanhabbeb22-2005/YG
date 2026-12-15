@@ -100,3 +100,26 @@ def get_document_recognition(document_id: UUID, db: Session = Depends(get_db)):
     return db.scalars(select(RecognitionRecord).join(DocumentPage)
                       .where(DocumentPage.document_id == document_id)
                       .order_by(DocumentPage.page_number, RecognitionRecord.created_at.desc())).all()
+
+
+@router.get("/documents/{document_id}/recognition/comparison",
+            summary="Get persisted OCR/HTR alternative comparisons")
+def get_document_recognition_comparison(document_id: UUID, db: Session = Depends(get_db)):
+    if db.get(Document, document_id) is None:
+        raise HTTPException(404, "Document not found")
+    rows = db.scalars(select(RecognitionRecord).join(DocumentPage)
+                      .where(DocumentPage.document_id == document_id)
+                      .order_by(DocumentPage.page_number, RecognitionRecord.created_at.desc())).all()
+    return {
+        "document_id": str(document_id),
+        "pages": [
+            {
+                "recognition_result_id": str(row.id),
+                "page_id": str(row.page_id),
+                "selected_engine": row.selected_engine,
+                "selected_text": row.text,
+                "comparison": row.comparison,
+            }
+            for row in rows
+        ],
+    }

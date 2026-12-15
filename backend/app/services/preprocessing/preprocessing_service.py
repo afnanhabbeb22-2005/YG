@@ -31,7 +31,8 @@ class PreprocessingService:
     def preprocess_page(
         self,
         db: Session,
-        page_id: UUID
+        page_id: UUID,
+        profile: str | None = None,
     ):
 
         try:
@@ -44,6 +45,16 @@ class PreprocessingService:
 
             if page is None:
                 raise ValueError("Page not found")
+
+            previous_profile = page.preprocessing_profile
+            allowed_profiles = {
+                "clean_print", "degraded_print", "historical_handwritten",
+                "low_contrast", "uneven_illumination", "structured_register",
+            }
+            if profile is not None:
+                if profile not in allowed_profiles:
+                    raise ValueError("Unsupported preprocessing profile")
+                page.preprocessing_profile = profile
 
             storage_service.get_file_path(
                 page.image_path
@@ -73,9 +84,10 @@ class PreprocessingService:
                     )
 
             # Reuse previously generated images
+            profile_changed = profile is not None and previous_profile != profile
             if len(existing_variants) == len(
                 self.VARIANT_NAMES
-            ):
+            ) and not profile_changed:
 
                 variants = existing_variants
 
@@ -96,8 +108,16 @@ class PreprocessingService:
                     "Image preprocessing completed"
                 )
 
-            # Set provisional default OCR image
-            page.processed_image_path = variants["enhanced"]
+            # Choose a conservative OCR candidate from an explicit profile.
+            profile_image = {
+                "clean_print": "enhanced",
+                "degraded_print": "sauvola",
+                "historical_handwritten": "sharpened",
+                "low_contrast": "enhanced",
+                "uneven_illumination": "background_corrected",
+                "structured_register": "sauvola",
+            }.get(page.preprocessing_profile or "clean_print", "enhanced")
+            page.processed_image_path = variants.get(profile_image, variants["enhanced"])
 
             # Avoid resetting later processing stages
             if page.status in ("pending", "preprocessed"):

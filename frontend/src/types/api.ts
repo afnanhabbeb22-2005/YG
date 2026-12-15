@@ -51,6 +51,9 @@ export interface Page {
   text_type: string | null
   raw_text: string | null
   status: string
+  quality_assessment: Record<string, unknown> | null
+  preprocessing_profile: string | null
+  quality_assessed_at: string | null
 }
 export interface RecognitionResult {
   id: string
@@ -70,6 +73,7 @@ export interface RecognitionResult {
   routing_reason: string
   processing_seconds: number
   created_at: string | null
+  comparison: Record<string, unknown> | null
 }
 export interface ProcessingJob {
   job_id: string
@@ -246,6 +250,7 @@ export interface ExtractionResult {
   review_status: string
   version: number
   created_at: string
+  validation_results: Record<string, unknown> | null
 }
 export interface Paged<T> {
   items: T[]

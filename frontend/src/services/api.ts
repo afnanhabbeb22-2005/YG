@@ -105,8 +105,17 @@ export const api = {
   pages: (documentId: string) => request<Page[]>(`/api/documents/${encodeURIComponent(documentId)}/pages`),
   variants: (pageId: string) => request<{ variants: Record<string, { image_url: string }> }>(`/api/pages/${encodeURIComponent(pageId)}/variants`),
   recognition: (documentId: string) => request<RecognitionResult[]>(`/api/documents/${encodeURIComponent(documentId)}/recognition`),
-  recognize: (documentId: string, config: { language: 'fr' | 'es' | 'it'; text_mode: 'printed' | 'handwritten'; quality: 'clear' | 'degraded'; batch_size: number }) =>
+  recognize: (documentId: string, config: { language: 'fr' | 'es' | 'it'; text_mode: 'printed' | 'handwritten'; quality: 'clear' | 'degraded'; batch_size: number; preprocessing_profile?: 'clean_print' | 'degraded_print' | 'historical_handwritten' | 'low_contrast' | 'uneven_illumination' | 'structured_register' }) =>
     request<ProcessingJob>(`/api/documents/${encodeURIComponent(documentId)}/recognize`, json('POST', config)),
+  assessPageQuality: (pageId: string) =>
+    request<{ page_id: string; quality_assessment: Record<string, unknown>; recommended_profile: string; preprocessing_profile: string }>(
+      `/api/pages/${encodeURIComponent(pageId)}/quality`, json('POST')),
+  pageQuality: (pageId: string) =>
+    request<{ page_id: string; quality_assessment: Record<string, unknown>; preprocessing_profile: string | null; quality_assessed_at: string | null }>(
+      `/api/pages/${encodeURIComponent(pageId)}/quality`),
+  recognitionComparison: (documentId: string) =>
+    request<{ document_id: string; pages: Array<{ recognition_result_id: string; page_id: string; selected_engine: string | null; selected_text: string; comparison: Record<string, unknown> | null }> }>(
+      `/api/documents/${encodeURIComponent(documentId)}/recognition/comparison`),
   job: (id: string) => request<ProcessingJob>(`/api/jobs/${encodeURIComponent(id)}`),
   resumeJob: (id: string) => request<ProcessingJob>(`/api/jobs/${encodeURIComponent(id)}/resume`, json('POST')),
   cancelJob: (id: string) => request<ProcessingJob>(`/api/jobs/${encodeURIComponent(id)}`, json('DELETE')),

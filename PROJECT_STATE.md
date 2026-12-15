@@ -159,3 +159,9 @@ Milestone 7B implementation adds stage checkpoints, durable claims, retry metada
 Real inference throughput remains unverified. A synthetic `benchmark_bulk_parallel.py` runner compares sequential and three-concurrency HTTP/DB ingestion without OCR or extraction claims.
 
 **Next milestone:** Milestone 7 representative OCR validation and production hardening, with authenticated browser workflow checks, runtime database role separation, validated Italian/handwriting routes, and secure baseline-segmentation support.
+
+## Milestone 7C update (2026-12-15)
+
+Historical page-quality assessment, adaptive preprocessing profiles, profile-aware recognition routing, persisted recognition comparison and extraction validation summaries are implemented. Migration head is `2b3c4d5e6f7a`. Hardware verified: Xeon E5-2678 v3, 12 cores/24 threads, approximately 16 GB RAM and Quadro P400 2 GB VRAM.
+
+Verification: 41 backend tests, 6 frontend tests, TypeScript and production build passed. A real 9-document existing-document benchmark completed with quality 392.539 s, recognition 63.281 s, extraction 171.442 s and 0 failures. Accuracy was not claimed because verified document-level ground truth was unavailable. See [MILESTONE_7C_REPORT.md](MILESTONE_7C_REPORT.md).

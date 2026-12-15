@@ -13,6 +13,9 @@ class RecognitionRequestSchema(BaseModel):
     segmentation_paths: dict[int, str] = Field(default_factory=dict)
     quality: Literal["clear", "degraded"] = "clear"
     batch_size: int = Field(default=1, ge=1, le=16)
+    preprocessing_profile: Literal["clean_print", "degraded_print", "historical_handwritten",
+                                    "low_contrast", "uneven_illumination",
+                                    "structured_register"] | None = None
 
 
 class RecognitionResultSchema(BaseModel):

@@ -99,6 +99,16 @@ Remaining: export is bounded by local disk availability and client workbook feat
 - Real batch monitoring and Export Center batch selection.
 - Reproducible sequential versus parallel synthetic upload benchmark; real inference throughput remains a separately approved test.
 
+## Milestone 7C: Advanced historical recognition, routing and extraction accuracy
+
+**Status (2026-12-15): implemented and locally verified.** See [MILESTONE_7C_REPORT.md](MILESTONE_7C_REPORT.md).
+
+- Added measured page-quality assessment and six historical preprocessing profiles.
+- Added profile-aware routing, persisted engine alternatives and recognition disagreement summaries.
+- Added persisted extraction validation summaries and real/verified-ground-truth-gated CER/WER/field metrics.
+- Frontend displays quality, profile, alternatives and validation data using real backend responses.
+- Real 9-document benchmark completed; no accuracy claim was made without verified ground truth.
+
 ## Milestone 7A: Large-scale document ingestion and automated batch processing
 
 **Status (2026-12-15): implementation complete; staged verification is in progress.** See [MILESTONE_7A_REPORT.md](MILESTONE_7A_REPORT.md) and [bulk-upload-capacity.md](docs/bulk-upload-capacity.md).

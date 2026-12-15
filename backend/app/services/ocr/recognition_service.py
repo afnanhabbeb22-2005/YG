@@ -26,7 +26,8 @@ class RecognitionService:
 
     def recognize(self, request, quality="clear"):
         start = perf_counter()
-        primary, fallback = model_router.route(request.language, request.text_mode, quality, request.engine)
+        primary, fallback = model_router.route(request.language, request.text_mode, quality,
+                                               request.engine, request.preprocessing_profile)
         primary_name = primary.split(":", 1)[0]
         attempts = []
         selected = None

@@ -19,6 +19,7 @@ class RecognitionRequest:
     source_size: tuple[int, int] | None = None
     batch_size: int = 1
     segmentation_path: Path | None = None
+    preprocessing_profile: str | None = None
 
 
 @dataclass
