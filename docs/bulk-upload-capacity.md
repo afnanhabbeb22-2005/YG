@@ -1,6 +1,6 @@
 # Current bulk document upload capacity
 
-Audit date: 2026-12-15. Milestone 7A adds a persistent bulk-ingestion manifest and staged upload benchmark. A 1,000-file logical batch is supported by the backend contract, but full 1,000-image recognition/extraction throughput remains a staged/approval-gated load test.
+Audit date: 2026-12-15. The unified Milestone 8A client workflow uses the existing persistent bulk-ingestion manifest, streamed per-file endpoint, upload slot limit, and staged batch worker.
 
 | Limit or behavior | Current implementation |
 |---|---|
@@ -8,12 +8,12 @@ Audit date: 2026-12-15. Milestone 7A adds a persistent bulk-ingestion manifest a
 | Document formats | PDF, JPG/JPEG, PNG, TIF/TIFF and WebP; extension and file content are checked. |
 | Logical batch file count | Configurable `BULK_MAX_FILES`, default 2,000. |
 | Files per request | One streamed file per multipart request. A logical batch is identified by `batch_id`. |
-| Frontend batch count | Multiple selection and folder selection are supported. 2,000 files is the UI safety cap per batch and status display is bounded to 20 entries. |
+| Frontend batch count | Multiple selection and folder selection are supported. The unified client workflow caps selection at 2,000 files and reports per-file upload state (first 20 details) plus aggregate progress. |
 | Total selected batch bytes | Configurable `BULK_MAX_AGGREGATE_SIZE_MB`, default 20,000 MB. Actual received byte sums are checked by the backend. |
-| Upload concurrency | Configurable `BULK_MAX_CONCURRENT_UPLOADS`, default 3. Redis-backed slot counting prevents excess simultaneous uploads. |
-| PDF pages | Upload itself does not impose a page count. Rendering rejects PDFs above 500 pages. |
-| Rendered image dimensions | Renderer limit is 50,000,000 pixels per page/frame. This is checked during rendering, not an aggregate upload quota. |
-| Disk capacity | Configurable `BULK_MIN_FREE_DISK_GB`, default 10 GB reserve. Atomic temp writes and `os.replace` are used. |
+| Upload concurrency | Three concurrent upload requests in the UI; configurable `BULK_MAX_CONCURRENT_UPLOADS`, default 3. Redis-backed slot counting prevents excess simultaneous uploads. |
+| PDF pages / TIFF frames | Upload validation rejects PDFs above 500 pages and multi-frame TIFFs above 500 frames. |
+| Image pixels | Maximum 50,000,000 pixels per image/page/frame, checked at upload validation or rendering. |
+| Disk capacity | Configurable `BULK_MIN_FREE_DISK_GB`, default 10 GB. Upload is rejected when free space is below this reserve; the check does not reserve the entire estimated batch size. |
 | Duplicate handling | SHA-256 is calculated from streamed bytes within the authorized project. Default is `record_duplicate`; `allow_duplicate` creates intentional separate documents. |
 | Processing queue | Batches use PostgreSQL history plus Redis wake-up queue and reuse existing document rendering, preprocessing, recognition, extraction and Excel services. |
 
@@ -35,8 +35,8 @@ Audit date: 2026-12-15. Milestone 7A adds a persistent bulk-ingestion manifest a
 
 Stage-level claims and retry metadata are stored in PostgreSQL. GPU, VRAM and CPU telemetry are measured locally where available; unavailable telemetry is reported as unavailable rather than invented.
 
-**Is selecting 1,000 images supported?** The backend supports 1,000-file logical batches and the frontend can submit them with three concurrent resumable individual requests. This is ingestion support, not yet proof of 1,000-image recognition/extraction throughput. Full OCR/LLM capacity requires staged measured inference testing.
+**Is selecting 1,000 images supported?** The unified screen accepts a 1,000-file selection when each file and combined batch remain within configured limits, and uses three concurrent requests to the persistent batch API. The prior 7A synthetic 1,000-upload run measured ingestion, not OCR/LLM. A 1,000-file unified workflow was not re-run in Milestone 8A; reliable end-to-end processing at that size and AI throughput remain unverified.
 
 ## Recommended next ingestion work
 
-Add a bounded server-side batch manifest with aggregate-byte and file-count limits, duplicate detection policy, disk-space/quota checks, resumable per-file status and an explicit ingestion job. Keep the existing 100 MB, 500-page and 50 MP limits unless representative operations justify reviewed changes.
+Run staged unified-flow ingestion and inference capacity tests with realistic payload sizes, retry/restart scenarios and disk headroom monitoring before promising sustained 1,000-file processing. Keep the existing 100 MB, 500-page/frame and 50 MP limits unless representative operations justify reviewed changes.

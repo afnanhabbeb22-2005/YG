@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -17,7 +17,8 @@ from app.database.models import (ClientWorkbookTemplate, Document, ExportJob, Ex
 from app.schemas.exports import ExportRequest, MappingConfig
 from app.services.auth import get_current_user
 from app.services.exports.engine import (MAX_WORKBOOK_BYTES, flatten_schema, generate_workbook,
-                                         preview_headers, suggest_mapping, validate_workbook, SYSTEM_COLUMNS)
+                                         preview_headers, suggest_mapping, validate_formula_destinations,
+                                         validate_workbook, SYSTEM_COLUMNS)
 from app.services.storage import storage_service
 
 router = APIRouter(prefix="/api", tags=["Excel exports"])
@@ -145,8 +146,12 @@ def approve_template_mapping(template_id: uuid.UUID, payload: MappingConfig,
     if not required_paths.issubset(mapped_paths):
         raise HTTPException(422, "Map every required schema field before approving this workbook mapping")
     try:
-        headers = preview_headers(storage_service.get_file_path(row.storage_path).read_bytes(),
-                                  payload.worksheet, payload.header_row)
+        workbook_path = storage_service.get_file_path(row.storage_path)
+        headers = preview_headers(workbook_path.read_bytes(), payload.worksheet, payload.header_row)
+        validate_formula_destinations(
+            workbook_path, payload.worksheet, payload.start_row,
+            [column.column_index for column in payload.columns if column.column_index is not None],
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     by_index = {header["column_index"]: header["header"] for header in headers}
@@ -172,22 +177,103 @@ def create_export(project_id: uuid.UUID, payload: ExportRequest,
         scoped_document = db.get(Document, payload.document_id)
         if not scoped_document or scoped_document.project_id != project_id:
             raise HTTPException(404, "Document not found in this project")
+    batch = None
+    batch_document_counts = None
     if payload.batch_id:
         batch = db.get(BulkUploadBatch, payload.batch_id)
         if not batch or batch.project_id != project_id:
             raise HTTPException(404, "Batch not found in this project")
+        if batch.status not in {"completed", "failed", "cancelled"}:
+            raise HTTPException(409, "Batch-scoped exports are available after processing reaches a terminal state")
+        if batch.extraction_template_id != payload.extraction_template_id:
+            raise HTTPException(422, "The selected extraction template does not match this batch")
+        item_counts = db.execute(
+            select(BulkUploadItem.status, BulkUploadItem.processing_status, func.count())
+            .where(BulkUploadItem.batch_id == batch.id)
+            .group_by(BulkUploadItem.status, BulkUploadItem.processing_status)
+        ).all()
+        item_counts_by_state = {(status, processing_status): count
+                                for status, processing_status, count in item_counts}
+        total_documents = max(
+            sum(item_counts_by_state.values()),
+            batch.expected_file_count or 0,
+        )
+        included_documents = sum(
+            count for (status, processing_status), count in item_counts_by_state.items()
+            if status == "uploaded" and processing_status == "completed"
+        )
+        failed_documents = sum(
+            count for (status, processing_status), count in item_counts_by_state.items()
+            if status == "failed" or processing_status in {"failed", "cancelled"}
+        )
+        duplicate_documents = sum(
+            count for (status, _), count in item_counts_by_state.items() if status == "duplicate"
+        )
+        excluded_documents = max(total_documents - included_documents, 0)
+        not_completed_documents = max(total_documents - included_documents - duplicate_documents, 0)
+        if not_completed_documents and not payload.allow_partial:
+            raise HTTPException(
+                409,
+                f"Batch has {included_documents} completed and {excluded_documents} excluded documents "
+                f"({failed_documents} failed or cancelled, {not_completed_documents} not completed, "
+                f"{duplicate_documents} duplicates); "
+                "explicitly confirm a partial export to continue",
+            )
+        batch_document_counts = {
+            "total": total_documents,
+            "included": included_documents,
+            "excluded": excluded_documents,
+            "failed_or_cancelled": failed_documents,
+            "not_completed": not_completed_documents,
+            "duplicates": duplicate_documents,
+        }
     template = db.get(ExtractionTemplate, payload.extraction_template_id)
     if not template or template.project_id != project_id or not template.is_approved:
         raise HTTPException(422, "An approved extraction template in this project is required")
-    if payload.client_template_id:
-        client = db.get(ClientWorkbookTemplate, payload.client_template_id)
+    if batch and (
+        template.version != batch.extraction_template_version
+        or not batch.extraction_template_id
+    ):
+        raise HTTPException(409, "The batch extraction template version changed; export is unavailable")
+    client_template_id = payload.client_template_id
+    batch_snapshot = ((batch.summary or {}).get("configuration_snapshot") or {}) if batch else {}
+    if not isinstance(batch_snapshot, dict):
+        raise HTTPException(409, "Batch configuration snapshot is invalid")
+    workbook_snapshot = batch_snapshot.get("client_workbook") or None
+    if workbook_snapshot is not None and not isinstance(workbook_snapshot, dict):
+        raise HTTPException(409, "Batch workbook snapshot is invalid")
+    if batch:
+        template_snapshot = batch_snapshot.get("extraction_template") or {}
+        if not isinstance(template_snapshot, dict):
+            raise HTTPException(409, "Batch extraction template snapshot is invalid")
+        if (
+            template_snapshot.get("id") not in (None, str(template.id))
+            or template_snapshot.get("version") not in (None, template.version)
+        ):
+            raise HTTPException(409, "Batch extraction template snapshot is inconsistent")
+        expected_client_template_id = batch.client_template_id
+        if expected_client_template_id and client_template_id not in (None, expected_client_template_id):
+            raise HTTPException(422, "The client workbook does not match the batch configuration")
+        if expected_client_template_id and client_template_id is None:
+            client_template_id = expected_client_template_id
+        if expected_client_template_id is None and workbook_snapshot:
+            raise HTTPException(409, "The batch workbook snapshot is inconsistent")
+        if client_template_id and expected_client_template_id and client_template_id != expected_client_template_id:
+            raise HTTPException(422, "This batch was not configured with the selected client workbook")
+        if workbook_snapshot and client_template_id and workbook_snapshot.get("id") != str(client_template_id):
+            raise HTTPException(409, "The batch client workbook snapshot is inconsistent")
+    if client_template_id:
+        client = db.get(ClientWorkbookTemplate, client_template_id)
         if not client or client.project_id != project_id or not client.mapping_approved:
             raise HTTPException(422, "Choose a client workbook with a user-approved mapping")
-        mapping = client.mapping_config or {}
+        mapping = (workbook_snapshot or {}).get("mapping_config") or client.mapping_config or {}
         if str(mapping.get("extraction_template_id")) != str(template.id):
             raise HTTPException(422, "The client mapping targets a different extraction template")
-        config = {**mapping, "template_storage_path": client.storage_path,
-                  "client_template_filename": client.original_filename,
+        if mapping.get("extraction_template_version") not in (None, template.version):
+            raise HTTPException(409, "The client workbook mapping targets a different extraction template version")
+        config = {**mapping,
+                  "template_storage_path": (workbook_snapshot or {}).get("storage_path", client.storage_path),
+                  "client_template_filename": (workbook_snapshot or {}).get("original_filename", client.original_filename),
                   "blank_values": payload.blank_values,
                   "include_issues": payload.include_issues,
                   "include_evidence": payload.include_evidence,
@@ -210,6 +296,8 @@ def create_export(project_id: uuid.UUID, payload: ExportRequest,
                   "include_issues": payload.include_issues, "include_evidence": payload.include_evidence,
                   "include_summary": payload.include_summary}
     config.update({"output_filename": _safe_filename(payload.output_filename), "sort_by": payload.sort_by})
+    if batch_document_counts:
+        config["batch_document_counts"] = batch_document_counts
     query = (select(ExtractionResult).join(Document, Document.id == ExtractionResult.document_id)
              .where(Document.project_id == project_id, ExtractionResult.template_id == template.id))
     if payload.document_id:
@@ -240,20 +328,33 @@ def create_export(project_id: uuid.UUID, payload: ExportRequest,
                        "extraction_template_version": template.version,
                        "template_name": template.name, "columns": columns,
                        "record_ids": [item["id"] for item in included]}
+    if batch:
+        snapshot_config["batch_configuration_snapshot"] = batch_snapshot
     first_data_row = int(snapshot_config.get("start_row", 2))
     if first_data_row + len(included) - 1 > 1_048_576:
         raise HTTPException(422, "Selected records exceed the worksheet row limit")
+    job_summary = {"included_count": len(included), "excluded_total": sum(excluded.values()),
+                   "excluded_by_review_status": dict(excluded)}
+    if batch_document_counts:
+        job_summary["batch_document_counts"] = batch_document_counts
+    audit_value = {"export_job_id": None, "mode": payload.mode,
+                   "included_count": len(included), "excluded_total": sum(excluded.values())}
     job = ExportJob(project_id=project_id, requested_by_user_id=user.id,
-                    client_template_id=payload.client_template_id, mode=payload.mode,
+                    client_template_id=client_template_id, mode=payload.mode,
                     request_config=snapshot_config, record_snapshot=included, status="queued",
-                    summary={"included_count": len(included), "excluded_total": sum(excluded.values()),
-                             "excluded_by_review_status": dict(excluded)})
+                    summary=job_summary)
     db.add(job)
     db.flush()
+    audit_value["export_job_id"] = str(job.id)
+    if batch:
+        audit_value["batch_id"] = str(batch.id)
+        audit_value["client_mapping_version"] = (workbook_snapshot or {}).get("mapping_version")
+        template_snapshot = batch_snapshot.get("extraction_template") or {}
+        audit_value["guideline_id"] = template_snapshot.get("guideline_id")
+        audit_value["guideline_version"] = template_snapshot.get("guideline_version")
     db.add(ExtractionAuditEvent(project_id=project_id, action="export_requested", template_id=template.id,
         template_version=template.version, reviewer_identity=user.email, reviewer_user_id=user.id,
-        new_value={"export_job_id": str(job.id), "mode": payload.mode,
-                   "included_count": len(included), "excluded_total": sum(excluded.values())},
+        new_value=audit_value,
         new_status="queued", evidence=[]))
     db.commit()
     try:

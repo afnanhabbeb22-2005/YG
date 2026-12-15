@@ -129,6 +129,7 @@ export interface BulkBatchItem {
 export interface BulkMonitor {
   batch: BulkBatch
   counts: Record<string, number>
+  review_records: Array<{ result_id: string; document_id: string; record_index: number; review_status: string }>
   stage_counts: Record<string, number>
   worker: {
     claimed: boolean

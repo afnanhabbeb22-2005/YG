@@ -37,7 +37,7 @@ The current frontend accepts multiple files without an explicit count cap, but u
 
 ## Limits and follow-up
 
-- Client workbook files are limited to `.xlsx`, 20 MB compressed / 150 MB expanded / 2,000 ZIP members / 2 million worksheet cells. Formula cells and VBA macros are rejected. `openpyxl` preserves ordinary sheets/styles, but macros, pivots, slicers, advanced drawings and some extensions are unsupported and may not survive; test a copy first.
+- Client workbook files are limited to `.xlsx`, 20 MB compressed / 150 MB expanded / 2,000 ZIP members / 2 million worksheet cells. At the original Milestone 6 implementation, formula cells and VBA macros were rejected. Milestone 8A now retains trusted formulas outside mapped destinations and rejects mappings that would overwrite formula or merged-cell destinations. Macros, pivots, slicers, advanced drawings and some extensions are unsupported and may not survive; test a copy first.
 - Generated files remain in private local storage with no retention/cleanup policy or disk quota. Disk-full errors become failed jobs.
 - A project has one template mapping slot per uploaded workbook; each mapping is snapshotted in export job configuration, but there is no separate mapping-version history screen.
 - Export processing shares the existing worker pool with recognition/extraction; there is no cancellation endpoint for exports. Retry reuses the captured record versions and fails safely if source records changed.

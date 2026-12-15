@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.api import bulk as bulk_api
 from app.database.connection import engine, get_db
-from app.database.models import BulkUploadBatch, BulkUploadItem, Project, ProjectMembership, User
+from app.database.models import (
+    BulkUploadBatch, BulkUploadItem, ClientWorkbookTemplate, ExtractionTemplate,
+    Guideline, Project, ProjectMembership, User,
+)
 from app.main import app
 from app.services.auth import hash_password
 from app.services.resource_monitor import resource_monitor
@@ -120,6 +123,86 @@ def test_resource_snapshot_contains_measured_fields_and_safe_telemetry():
     assert "disk_free_gb" in snapshot
     assert "throttled" in snapshot
     assert isinstance(snapshot["telemetry_available"], dict)
+
+
+def test_batch_persists_guideline_and_workbook_mapping_snapshot():
+    connection = engine.connect()
+    outer = connection.begin()
+    db = Session(bind=connection, join_transaction_mode="create_savepoint")
+
+    def override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    try:
+        manager = User(email=f"bulk-snapshot-{uuid4()}@example.test",
+                       password_hash=hash_password("bulk snapshot passphrase"),
+                       global_role="user", is_active=True)
+        project = Project(name=f"Snapshot {uuid4()}", languages=["fr"])
+        db.add_all([manager, project])
+        db.flush()
+        db.add(ProjectMembership(project_id=project.id, user_id=manager.id, role="project_manager"))
+        guideline = Guideline(project_id=project.id, title="Client instructions", version=3,
+                              guideline_text="Preserve the source spelling.")
+        db.add(guideline)
+        db.flush()
+        template = ExtractionTemplate(
+            project_id=project.id,
+            guideline_id=guideline.id,
+            name="Dynamic client schema",
+            field_schema={"schema_version": 1, "instructions": "Preserve the source spelling.",
+                          "fields": [{"field_id": "name", "display_name": "Name",
+                                      "data_type": "string", "required": True}]},
+            version=2,
+            output_language="original",
+            is_approved=True,
+        )
+        db.add(template)
+        db.flush()
+        mapping = {
+            "extraction_template_id": str(template.id),
+            "extraction_template_version": template.version,
+            "worksheet": "Client records",
+            "header_row": 1,
+            "start_row": 2,
+            "columns": [{"field_path": "name", "label": "Person", "data_type": "string",
+                         "required": True, "column_index": 3}],
+        }
+        workbook = ClientWorkbookTemplate(
+            project_id=project.id, original_filename="client.xlsx",
+            storage_path="exports/client.xlsx", worksheet_names=["Client records"],
+            mapping_config=mapping, mapping_approved=True, created_by_user_id=manager.id,
+        )
+        db.add(workbook)
+        db.commit()
+
+        login = client.post("/api/auth/login", json={"email": manager.email,
+                                                     "password": "bulk snapshot passphrase"})
+        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+        response = client.post(f"/api/projects/{project.id}/bulk-batches", headers=headers, json={
+            "expected_file_count": 1,
+            "extraction_template_id": str(template.id),
+            "extraction_template_version": template.version,
+            "client_template_id": str(workbook.id),
+        })
+        assert response.status_code == 201, response.text
+        snapshot = response.json()["summary"]["configuration_snapshot"]
+        assert snapshot["extraction_template"] == {
+            "id": str(template.id), "version": 2,
+            "guideline_id": str(guideline.id), "guideline_version": 3,
+        }
+        assert snapshot["client_workbook"]["mapping_config"] == mapping
+        assert len(snapshot["client_workbook"]["mapping_version"]) == 64
+        monitor = client.get(f"/api/bulk-batches/{response.json()['batch_id']}/monitor")
+        assert monitor.status_code == 200, monitor.text
+        assert monitor.json()["counts"]["extracted_records"] == 0
+        assert monitor.json()["review_records"] == []
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        outer.rollback()
+        db.close()
+        connection.close()
 
 
 def test_bulk_upload_rejects_unsupported_file_and_records_failure(monkeypatch, tmp_path):

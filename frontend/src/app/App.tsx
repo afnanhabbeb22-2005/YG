@@ -16,6 +16,7 @@ const VerificationPage = lazy(() => import('../pages/VerificationPage').then((mo
 const ProcessingPage = lazy(() => import('../pages/ProcessingPage').then((module) => ({ default: module.ProcessingPage })))
 const AdminUsersPage = lazy(() => import('../pages/AdminUsersPage').then((module) => ({ default: module.AdminUsersPage })))
 const ExportCenterPage = lazy(() => import('../pages/ExportCenterPage').then((module) => ({ default: module.ExportCenterPage })))
+const ProjectProcessingPage = lazy(() => import('../pages/ProjectProcessingPage').then((module) => ({ default: module.ProjectProcessingPage })))
 
 export function App() {
   return <Suspense fallback={<div className="route-loading"><Spinner label="Loading workspace" /></div>}>
@@ -27,6 +28,7 @@ export function App() {
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId" element={<ProjectOverviewPage />} />
         <Route path="projects/:projectId/documents" element={<DocumentsPage />} />
+        <Route path="projects/:projectId/process" element={<ProjectProcessingPage />} />
         <Route path="projects/:projectId/guidelines" element={<GuidelineStudioPage />} />
         <Route path="projects/:projectId/records" element={<RecordsPage />} />
         <Route path="projects/:projectId/exports" element={<ExportCenterPage />} />

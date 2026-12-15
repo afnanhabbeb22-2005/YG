@@ -83,13 +83,29 @@ export function ExportCenterPage() {
         column_index: item.column_index }
     }), blank_values: blankValues, include_issues: includeIssues, include_evidence: includeEvidence, include_summary: includeSummary,
   }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ['client-export-templates', projectId] }); notify('Mapping saved and approved for this project.', 'success') }, onError: (error) => notify(error.message, 'error') })
-  const create = useMutation({ mutationFn: () => api.createExport(projectId, {
-    mode, extraction_template_id: templateId, client_template_id: clientTemplateId || null,
-    batch_id: batchId || null,
-    document_id: selected.length ? null : documentId || null, record_ids: selected,
-    output_filename: filename, sort_by: sortBy, columns: clientTemplateId ? [] : dynamicColumns, blank_values: blankValues,
-    include_issues: includeIssues, include_evidence: includeEvidence, include_summary: includeSummary,
-  }), onSuccess: async (job) => { setActiveJob(job.job_id); await client.invalidateQueries({ queryKey: ['exports', projectId] }); notify('Export queued for background processing.', 'success') }, onError: (error) => notify(error.message, 'error') })
+  const create = useMutation({ mutationFn: async () => {
+    let allowPartial = false
+    if (batchId) {
+      const monitor = await api.bulkMonitor(batchId)
+      const failures = (monitor.counts.upload_failed ?? 0) + (monitor.counts.failed ?? 0) + (monitor.counts.cancelled ?? 0)
+      const included = monitor.counts.completed ?? 0
+      const total = monitor.counts.total ?? 0
+      const duplicates = monitor.counts.duplicates ?? 0
+      const excluded = Math.max(total - included, 0)
+      const notCompleted = Math.max(total - included - duplicates, 0)
+      if (notCompleted > 0) {
+        if (!window.confirm(`Partial batch export: ${included} of ${total} documents completed; ${excluded} will be excluded (${failures} failed or cancelled; ${duplicates} duplicates). Continue?`)) return null
+        allowPartial = true
+      }
+    }
+    return api.createExport(projectId, {
+      mode, extraction_template_id: templateId, client_template_id: clientTemplateId || null,
+      batch_id: batchId || null, allow_partial: allowPartial,
+      document_id: selected.length ? null : documentId || null, record_ids: selected,
+      output_filename: filename, sort_by: sortBy, columns: clientTemplateId ? [] : dynamicColumns, blank_values: blankValues,
+      include_issues: includeIssues, include_evidence: includeEvidence, include_summary: includeSummary,
+    })
+  }, onSuccess: async (job) => { if (!job) return; setActiveJob(job.job_id); await client.invalidateQueries({ queryKey: ['exports', projectId] }); notify('Export queued for background processing.', 'success') }, onError: (error) => notify(error.message, 'error') })
   const retry = useMutation({ mutationFn: api.retryExport, onSuccess: async (job) => { setActiveJob(job.job_id); await client.invalidateQueries({ queryKey: ['exports', projectId] }) }, onError: (error) => notify(error.message, 'error') })
 
   const onWorkbook = (event: ChangeEvent<HTMLInputElement>) => {
@@ -105,9 +121,11 @@ export function ExportCenterPage() {
   })
   const toggleRecord = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
   const allTemplates = (templates.data ?? []).filter((item) => item.is_approved)
+  const selectedBatch = (batches.data?.items ?? []).find((item) => item.batch_id === batchId)
+  const batchIsTerminal = !batchId || ['completed', 'failed', 'cancelled'].includes(selectedBatch?.status ?? '')
   const mappingMatchesCurrent = !!selectedWorkbook?.mapping_approved && savedMapping?.extraction_template_id === templateId
     && savedMapping?.worksheet === worksheet && savedMapping?.header_row === headerRow && savedMapping?.start_row === startRow
-  const canSubmit = canExport && !!templateId && (!clientTemplateId || mappingMatchesCurrent)
+  const canSubmit = canExport && !!templateId && (!clientTemplateId || mappingMatchesCurrent) && batchIsTerminal
 
   return <>
     <PageHeading eyebrow="Project workspace / verified data" title="Export center" description="Build client workbooks from approved extraction schemas. Every export records its source record versions and requester." />
@@ -118,6 +136,7 @@ export function ExportCenterPage() {
           <div className="export-controls"><label className="field-label">Approved extraction template<select value={templateId} onChange={(event) => setTemplateId(event.target.value)}><option value="">Choose a template</option>{allTemplates.map((item) => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}</select></label>
             <label className="field-label">Document scope<select value={documentId} onChange={(event) => { setDocumentId(event.target.value); if (event.target.value) setBatchId('') }}><option value="">Entire project</option>{(docs.data ?? []).map((doc) => <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}</select></label>
             <label className="field-label">Bulk batch scope<select value={batchId} onChange={(event) => { setBatchId(event.target.value); if (event.target.value) setDocumentId('') }}><option value="">No batch restriction</option>{(batches.data?.items ?? []).map((batch) => <option key={batch.batch_id} value={batch.batch_id}>{batch.batch_id.slice(0,8)} · {batch.status} · {batch.processed_count}/{batch.uploaded_count}</option>)}</select></label></div>
+          {batchId && !batchIsTerminal && <p className="field-hint">Wait for this batch to reach a terminal state before creating its workbook.</p>}
           <div className="mode-options"><label className={`mode-option ${mode === 'verified' ? 'mode-option-active' : ''}`}><input type="radio" name="export-mode" checked={mode === 'verified'} onChange={() => setMode('verified')} /><b>Verified export</b><span>Only human-approved records are included. Unresolved records are counted and excluded.</span></label>
             <label className={`mode-option ${mode === 'draft' ? 'mode-option-active' : ''}`}><input type="radio" name="export-mode" checked={mode === 'draft'} onChange={() => setMode('draft')} /><b>Draft export</b><span>Includes unreviewed records and marks their review state in optional issue details.</span></label></div>
           {mode === 'draft' && <div className="callout-warning">Draft data is unverified and is not client-ready. Missing or unsupported values remain blank unless status markers are selected.</div>}

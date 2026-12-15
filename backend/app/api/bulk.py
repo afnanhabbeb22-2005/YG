@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import uuid
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from app.database.models import (
     ClientWorkbookTemplate,
     Document,
     ExtractionTemplate,
+    Guideline,
     Project,
     User,
 )
@@ -101,12 +103,36 @@ def create_bulk_batch(project_id: uuid.UUID, payload: CreateBatchRequest,
             raise HTTPException(422, "Choose an approved extraction template in this project")
         if payload.extraction_template_version is not None and payload.extraction_template_version != template.version:
             raise HTTPException(409, "Approved extraction template version changed")
+    guideline = db.get(Guideline, template.guideline_id) if template and template.guideline_id else None
+    if guideline and guideline.project_id != project_id:
+        raise HTTPException(422, "Extraction guideline must belong to this project")
+    workbook_snapshot = None
     if payload.client_template_id:
         client = db.get(ClientWorkbookTemplate, payload.client_template_id)
         if not client or client.project_id != project_id or not client.mapping_approved:
             raise HTTPException(422, "Choose an approved client workbook mapping")
         if template and str((client.mapping_config or {}).get("extraction_template_id")) != str(template.id):
             raise HTTPException(422, "Client workbook mapping targets a different extraction template")
+        mapping_config = client.mapping_config or {}
+        if template and mapping_config.get("extraction_template_version") not in (None, template.version):
+            raise HTTPException(409, "Client workbook mapping targets a different extraction template version")
+        mapping_json = json.dumps(mapping_config, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        workbook_snapshot = {
+            "id": str(client.id),
+            "original_filename": client.original_filename,
+            "storage_path": client.storage_path,
+            "mapping_config": mapping_config,
+            "mapping_version": hashlib.sha256(mapping_json.encode("utf-8")).hexdigest(),
+        }
+    configuration_snapshot = {
+        "extraction_template": {
+            "id": str(template.id) if template else None,
+            "version": template.version if template else None,
+            "guideline_id": str(guideline.id) if guideline else None,
+            "guideline_version": guideline.version if guideline else None,
+        },
+        "client_workbook": workbook_snapshot,
+    }
     batch = BulkUploadBatch(
         project_id=project_id,
         created_by_user_id=user.id,
@@ -116,6 +142,7 @@ def create_bulk_batch(project_id: uuid.UUID, payload: CreateBatchRequest,
         recognition_config=payload.recognition_config,
         expected_file_count=payload.expected_file_count,
         expected_total_size=payload.expected_total_size,
+        summary={"configuration_snapshot": configuration_snapshot},
         status="uploading",
     )
     db.add(batch)
@@ -603,7 +630,9 @@ def monitor_bulk_batch(batch_id: uuid.UUID, db: Session = Depends(get_db),
         raise HTTPException(404, "Bulk upload batch not found")
     items = db.scalars(select(BulkUploadItem).where(BulkUploadItem.batch_id == batch_id)).all()
     counts = {
-        "total": len(items),
+        "total": max(len(items), batch.expected_file_count or 0),
+        "uploaded": sum(item.status == "uploaded" for item in items),
+        "upload_failed": sum(item.status == "failed" for item in items),
         "completed": sum(item.processing_status == "completed" for item in items),
         "failed": sum(item.processing_status == "failed" for item in items),
         "processing": sum(item.processing_status == "processing" for item in items),
@@ -612,6 +641,62 @@ def monitor_bulk_batch(batch_id: uuid.UUID, db: Session = Depends(get_db),
         "duplicates": batch.duplicate_count,
         "retry_count": sum(item.retry_count or 0 for item in items),
     }
+    extracted_count = 0
+    review_count = 0
+    if batch.extraction_template_id:
+        from sqlalchemy import case, or_
+        from app.database.models import ExtractionResult
+
+        extracted_count, review_count = db.execute(
+            select(
+                func.count(ExtractionResult.id),
+                func.coalesce(func.sum(case((
+                    or_(
+                        ExtractionResult.human_verified.is_(False),
+                        ExtractionResult.review_status != "approved",
+                    ),
+                    1,
+                ), else_=0)), 0),
+            )
+            .join(BulkUploadItem, BulkUploadItem.document_id == ExtractionResult.document_id)
+            .where(
+                BulkUploadItem.batch_id == batch_id,
+                ExtractionResult.template_id == batch.extraction_template_id,
+            )
+        ).one()
+    counts["extracted_records"] = int(extracted_count or 0)
+    counts["records_requiring_review"] = int(review_count or 0)
+    review_records = []
+    if batch.extraction_template_id and review_count:
+        from app.database.models import ExtractionResult
+
+        review_records = [
+            {
+                "result_id": str(result_id),
+                "document_id": str(document_id),
+                "record_index": record_index,
+                "review_status": review_status,
+            }
+            for result_id, document_id, record_index, review_status in db.execute(
+                select(
+                    ExtractionResult.id,
+                    ExtractionResult.document_id,
+                    ExtractionResult.record_index,
+                    ExtractionResult.review_status,
+                )
+                .join(BulkUploadItem, BulkUploadItem.document_id == ExtractionResult.document_id)
+                .where(
+                    BulkUploadItem.batch_id == batch_id,
+                    ExtractionResult.template_id == batch.extraction_template_id,
+                    or_(
+                        ExtractionResult.human_verified.is_(False),
+                        ExtractionResult.review_status != "approved",
+                    ),
+                )
+                .order_by(ExtractionResult.document_id, ExtractionResult.record_index, ExtractionResult.id)
+                .limit(20)
+            ).all()
+        ]
     stage_counts = {}
     for item in items:
         stage_counts[item.processing_stage] = stage_counts.get(item.processing_stage, 0) + 1
@@ -631,6 +716,7 @@ def monitor_bulk_batch(batch_id: uuid.UUID, db: Session = Depends(get_db),
     return {
         "batch": _batch_json(batch),
         "counts": counts,
+        "review_records": review_records,
         "stage_counts": stage_counts,
         "worker": {
             "claimed": bool(batch.claimed_by),

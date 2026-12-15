@@ -96,6 +96,9 @@ export const api = {
     request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/cancel`, json('POST')),
   retryBulkBatch: (batchId: string) =>
     request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/retry`, json('POST')),
+  retryBulkItem: (batchId: string, itemId: string) =>
+    request<{ item_id: string; status: string; processing_status: string }>(
+      `/api/bulk-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/retry`, json('POST')),
   cancelBulkItem: (batchId: string, itemId: string) =>
     request<{ item_id: string; processing_status: string; processing_stage: string }>(`/api/bulk-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/cancel`, json('POST')),
   bulkMonitor: (batchId: string) =>

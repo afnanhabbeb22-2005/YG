@@ -254,6 +254,51 @@ input:disabled, textarea:disabled, select:disabled { color: #82908f; background:
 .bulk-monitor b { font-size: 10px; color: var(--muted); }
 .bulk-monitor span { font-size: 13px; }
 @media (max-width: 680px) { .bulk-workflow-head { align-items: stretch; flex-direction: column; } .bulk-workflow-head .field-label { min-width: 0; } .bulk-history-row { grid-template-columns: 1fr; } }
+.workflow-input-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.workflow-input-card,.workflow-setup,.workflow-run { padding: 20px; }
+.workflow-input-card { display: grid; align-content: start; gap: 12px; }
+.workflow-step { display: flex; align-items: flex-start; gap: 11px; }
+.workflow-step > span { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 50%; background: rgba(8,127,117,.1); color: var(--teal); font-size: 11px; font-weight: 700; }
+.workflow-step h2,.workflow-setup h2,.workflow-run h2 { margin: 0; font-size: 15px; }
+.workflow-step p,.workflow-setup .section-heading p,.workflow-run .section-heading p { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.workflow-file-actions,.workflow-inline-action,.workflow-confirm,.workflow-export-job { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.workflow-picker { min-height: 54px; }
+.workflow-picker-disabled { opacity: .55; }
+.workflow-file-summary { display: flex; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font-size: 11px; }
+.workflow-file-summary b { overflow: hidden; text-overflow: ellipsis; }
+.workflow-file-summary span,.workflow-unmatched,.workflow-review-links { color: var(--muted); font-size: 11px; }
+.workflow-setup,.workflow-run { margin-top: 16px; }
+.workflow-setup .section-heading,.workflow-run .section-heading { margin-bottom: 16px; }
+.workflow-setup-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 22px; }
+.workflow-schema,.workflow-mapping { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.workflow-proposal { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-subtle, #fafaf8); }
+.workflow-proposal > p { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.workflow-fields { display: grid; gap: 5px; max-height: 250px; overflow: auto; }
+.workflow-fields > div { display: grid; grid-template-columns: minmax(100px,1fr) minmax(0,1.3fr) auto; gap: 9px; align-items: center; padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.workflow-fields b,.workflow-fields small,.workflow-fields code { overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+.workflow-fields small { color: var(--muted); }
+.workflow-proposal details pre,.workflow-source-guideline p { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 10px; line-height: 1.5; color: var(--muted); }
+.workflow-source-guideline { border-top: 1px solid var(--line); padding-top: 9px; }
+.workflow-mapping-table { max-height: 300px; }
+.workflow-unmatched { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.workflow-run-controls { display: grid; gap: 12px; }
+.workflow-recognition-controls,.workflow-row-fields,.workflow-export-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.workflow-batch-panel { display: grid; gap: 13px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.workflow-batch-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.workflow-batch-heading h3,.workflow-export h3 { margin: 4px 0 0; font-size: 14px; }
+.workflow-monitor { grid-template-columns: repeat(5,minmax(95px,1fr)); }
+.workflow-review-links { display: grid; gap: 6px; }
+.workflow-review-links a { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); text-decoration: none; }
+.workflow-item-list { display: grid; gap: 5px; }
+.workflow-item-row { display: grid; grid-template-columns: 18px minmax(0,1fr) minmax(100px,1.5fr) auto; align-items: center; gap: 8px; padding: 7px; border: 1px solid var(--line); border-radius: 6px; font-size: 10px; }
+.workflow-item-row span,.workflow-item-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-item-row small { color: var(--muted); }
+.workflow-export { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.workflow-export > div:first-child p { color: var(--muted); font-size: 11px; }
+.workflow-export-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.workflow-export-job { font-size: 11px; }
+@media (max-width: 1050px) { .workflow-input-grid { grid-template-columns: 1fr; } .workflow-monitor { grid-template-columns: repeat(3,minmax(95px,1fr)); } }
+@media (max-width: 720px) { .workflow-setup-grid { grid-template-columns: 1fr; } .workflow-recognition-controls,.workflow-monitor { grid-template-columns: repeat(2,minmax(95px,1fr)); } .workflow-fields > div { grid-template-columns: 1fr 1fr; } .workflow-fields small { grid-column: 1 / -1; } .workflow-item-row { grid-template-columns: 18px minmax(0,1fr) auto; } .workflow-item-row small { grid-column: 2 / -1; } .workflow-export-options { grid-template-columns: 1fr; } }
 .quality-assessment-panel { display: grid; gap: 7px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .quality-assessment-panel small { color: var(--muted); }
 .quality-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; color: var(--muted); font-size: 11px; }

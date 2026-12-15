@@ -5,6 +5,7 @@ import io
 import json
 import re
 import zipfile
+import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -52,10 +53,6 @@ def validate_workbook(data: bytes) -> list[str]:
             if sheet.max_row * max(sheet.max_column, 1) > MAX_TEMPLATE_CELLS:
                 workbook.close()
                 raise ValueError("Workbook worksheet exceeds the 2 million-cell safety limit")
-            for row in sheet.iter_rows():
-                if any(cell.data_type == "f" for cell in row):
-                    workbook.close()
-                    raise ValueError("Formula cells are not accepted in client workbooks")
         workbook.close()
         if not sheets:
             raise ValueError("Workbook must contain at least one worksheet")
@@ -82,6 +79,30 @@ def preview_headers(data: bytes, worksheet: str, header_row: int = 1) -> list[di
         workbook.close()
 
 
+def validate_formula_destinations(path: Path, worksheet: str, start_row: int, columns: list[int]) -> None:
+    """Prevent a mapped write from replacing any pre-existing client formula."""
+    workbook = load_workbook(path, read_only=False, data_only=False, keep_links=False)
+    try:
+        if worksheet not in workbook.sheetnames:
+            raise ValueError("Worksheet does not exist in this workbook")
+        sheet = workbook[worksheet]
+        for column_index in columns:
+            for row_index in range(start_row, sheet.max_row + 1):
+                if sheet.cell(row_index, column_index).data_type == "f":
+                    raise ValueError(
+                        f"Mapped destination {sheet.cell(row_index, column_index).coordinate} "
+                        "contains an existing formula; map this field to a different column"
+                    )
+            for merged_range in sheet.merged_cells.ranges:
+                if merged_range.max_row >= start_row and merged_range.min_col <= column_index <= merged_range.max_col:
+                    raise ValueError(
+                        f"Mapped destination column intersects merged cells {merged_range}; "
+                        "map this field to a different column"
+                    )
+    finally:
+        workbook.close()
+
+
 def _column_letter(index: int) -> str:
     from openpyxl.utils import get_column_letter
     return get_column_letter(index)
@@ -98,19 +119,54 @@ def flatten_schema(fields: list[dict], prefix: str = "") -> list[dict[str, Any]]
         elif kind == "list" and (field.get("items") or {}).get("data_type") == "object":
             columns.extend(flatten_schema(field["items"].get("fields", []), path + "[]"))
         else:
+            constraints = field.get("constraints") or {}
+            aliases = field.get("aliases") or constraints.get("aliases") or []
+            if isinstance(aliases, str):
+                aliases = [aliases]
             columns.append({"field_path": path, "label": field.get("display_name") or field_id,
+                            "description": field.get("description") or "",
+                            "aliases": [alias for alias in aliases if isinstance(alias, str)],
                             "data_type": kind, "required": bool(field.get("required"))})
     return columns
 
 
 def suggest_mapping(headers: list[dict], columns: list[dict]) -> list[dict]:
     """Return suggestions only; callers must explicitly approve mappings."""
-    norm = lambda text: re.sub(r"[^a-z0-9]", "", str(text).lower())
+    def norm(text: str) -> str:
+        ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+        return re.sub(r"[^a-z0-9]", "", ascii_text.lower())
+
+    def words(text: str) -> set[str]:
+        ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+        return set(re.findall(r"[a-z0-9]+", ascii_text.lower()))
+
     result = []
     for header in headers:
-        candidates = [column for column in columns if norm(header["header"]) in {
-            norm(column["label"]), norm(column["field_path"]), norm(column["field_path"].split(".")[-1])}]
-        result.append({**header, "suggestion": candidates[0]["field_path"] if len(candidates) == 1 else None,
+        header_text = str(header["header"])
+        header_norm = norm(header_text)
+        header_words = words(header_text)
+        matches: list[tuple[int, dict]] = []
+        for column in columns:
+            names = [str(column.get("label") or ""), str(column.get("field_path") or ""),
+                     str(column.get("field_path", "").split(".")[-1])]
+            aliases = column.get("aliases") or []
+            exact_values = names + [str(alias) for alias in aliases]
+            score = 0
+            if header_norm and any(header_norm == norm(value) for value in exact_values):
+                score = 100
+            elif len(header_words) >= 2 and any(
+                header_words.issubset(words(value)) for value in exact_values
+            ):
+                score = 80
+            elif len(header_words) >= 2 and header_words.issubset(
+                words(str(column.get("description") or ""))
+            ):
+                score = 60
+            if score:
+                matches.append((score, column))
+        best_score = max((score for score, _ in matches), default=0)
+        best = [column for score, column in matches if score == best_score]
+        result.append({**header, "suggestion": best[0]["field_path"] if len(best) == 1 else None,
                        "suggestion_approved": False})
     return result
 

@@ -109,6 +109,17 @@ Remaining: export is bounded by local disk availability and client workbook feat
 - Frontend displays quality, profile, alternatives and validation data using real backend responses.
 - Real 9-document benchmark completed; no accuracy claim was made without verified ground truth.
 
+## Milestone 8A: Unified client processing workflow
+
+**Status: implemented; focused regression tests and a persisted-result export integration test passed. Fresh multi-document inference remains unverified.** See [MILESTONE_8A_REPORT.md](MILESTONE_8A_REPORT.md).
+
+- Unified project workflow connects bulk image/PDF/TIFF selection, guideline interpretation, dynamic schema approval, client workbook upload/mapping, persistent batch processing, progress/review links, and protected batch-scoped Excel downloads.
+- Existing batch and export workers, APIs, authorization, templates, evidence/review services and workbook mapping are reused. Approved guideline/template versions and the client workbook mapping are snapshotted for the batch; no migration was required.
+- Verification: 43 backend tests, 7 frontend tests, TypeScript, production build, compileall and PostgreSQL/Redis checks passed. Alembic current/head is `2b3c4d5e6f7a`.
+- Remaining: fresh authenticated 3–5-document browser run; 1,000-file end-to-end processing is not verified; advanced Excel extensions may not survive openpyxl.
+
+Before moving to the next milestone, prioritize the remaining Milestone 7 DB credential separation and authenticated upload-to-review checks, validate Italian/handwriting and baseline-segmentation paths, and run a fresh small inference workflow. Do not equate upload measurements with inference throughput.
+
 ## Milestone 7A: Large-scale document ingestion and automated batch processing
 
 **Status (2026-12-15): implementation complete; staged verification is in progress.** See [MILESTONE_7A_REPORT.md](MILESTONE_7A_REPORT.md) and [bulk-upload-capacity.md](docs/bulk-upload-capacity.md).

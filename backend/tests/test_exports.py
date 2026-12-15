@@ -9,13 +9,15 @@ from sqlalchemy.orm import Session
 
 from app.api import exports as export_api
 from app.database.connection import engine, get_db, SessionLocal
-from app.database.models import (Document, ExportJob, ExtractionResult, ExtractionTemplate,
-    ProcessingJob, Project, ProjectMembership, User)
+from app.database.models import (
+    BulkUploadBatch, BulkUploadItem, ClientWorkbookTemplate, Document, ExportJob,
+    ExtractionResult, ExtractionTemplate, ProcessingJob, Project, ProjectMembership, User,
+)
 from app.main import app
 from app import worker
 from app.services.auth import hash_password
 from app.services.exports.engine import (flatten_schema, generate_workbook, preview_headers,
-    suggest_mapping, validate_workbook)
+    suggest_mapping, validate_formula_destinations, validate_workbook)
 
 
 def sample_schema():
@@ -72,8 +74,13 @@ def test_client_workbook_mapping_preserves_other_sheets_and_formatting(tmp_path)
     page["A1"] = "Record No."
     page["B1"] = "Name"
     page["A3"].number_format = "000000"
+    page["C3"] = '=A3&" "&B3'
+    page.column_dimensions["A"].width = 24
+    page.merge_cells("D1:E1")
+    page["D1"] = "Client title"
     notes = source.create_sheet("Keep Me")
     notes["A1"] = "Client formulas and notes remain untouched"
+    notes["B1"] = "=1+1"
     data = io.BytesIO()
     source.save(data)
     source.close()
@@ -103,18 +110,46 @@ def test_client_workbook_mapping_preserves_other_sheets_and_formatting(tmp_path)
     assert result["Client Data"]["A3"].value == "0005"
     assert result["Client Data"]["B3"].value == "Anaïs"
     assert result["Client Data"]["A3"].number_format == "000000"
+    assert result["Client Data"].column_dimensions["A"].width == 24
+    assert "D1:E1" in {str(item) for item in result["Client Data"].merged_cells.ranges}
+    assert result["Client Data"]["C3"].value == '=A3&" "&B3'
     assert result["Keep Me"]["A1"].value == "Client formulas and notes remain untouched"
+    assert result["Keep Me"]["B1"].value == "=1+1"
     result.close()
 
 
-def test_formula_templates_are_rejected_instead_of_evaluated(tmp_path):
+def test_mapping_suggestions_use_descriptions_and_aliases_without_resolving_conflicts():
+    columns = flatten_schema([
+        {"field_id": "birth_date", "display_name": "Date of birth",
+         "description": "Historical event date for the person", "aliases": ["Birth date"],
+         "data_type": "date", "required": True},
+        {"field_id": "death_date", "display_name": "Date of death",
+         "description": "Historical event date for the person", "aliases": ["Event date"],
+         "data_type": "date", "required": False},
+    ])
+    headers = [
+        {"column_index": 1, "header": "Birth date"},
+        {"column_index": 2, "header": "Historical event"},
+    ]
+    suggestions = suggest_mapping(headers, columns)
+    assert suggestions[0]["suggestion"] == "birth_date"
+    assert suggestions[1]["suggestion"] is None
+    assert all(item["suggestion_approved"] is False for item in suggestions)
+
+
+def test_formula_templates_are_preserved_but_mapped_formula_destinations_are_rejected(tmp_path):
     workbook = Workbook()
-    workbook.active["A1"] = "=1+1"
+    workbook.active.title = "Client Data"
+    workbook.active["A1"] = "Identifier"
+    workbook.active["A2"] = "=1+1"
     data = io.BytesIO()
     workbook.save(data)
     workbook.close()
-    with pytest.raises(ValueError, match="Formula cells"):
-        validate_workbook(data.getvalue())
+    assert validate_workbook(data.getvalue()) == ["Client Data"]
+    path = tmp_path / "formula-template.xlsx"
+    path.write_bytes(data.getvalue())
+    with pytest.raises(ValueError, match="existing formula"):
+        validate_formula_destinations(path, "Client Data", 2, [1])
 
 
 def test_verified_export_blanks_unreviewed_optional_values(tmp_path):
@@ -145,6 +180,7 @@ def test_authenticated_export_template_to_protected_download(monkeypatch, tmp_pa
     app.dependency_overrides[get_db] = override_db
     client = TestClient(app)
     export_id = None
+    batch_export_id = None
     try:
         manager = User(email=f"export-manager-{uuid4()}@example.test",
                        password_hash=hash_password("export manager test passphrase"),
@@ -195,7 +231,10 @@ def test_authenticated_export_template_to_protected_download(monkeypatch, tmp_pa
         client_book.active.title = "Client Data"
         client_book.active["A1"] = "Record No."
         client_book.active["B1"] = "Name"
-        client_book.create_sheet("Unrelated")["A1"] = "Preserved sheet"
+        client_book.active["C2"] = '=A2&" "&B2'
+        unrelated = client_book.create_sheet("Unrelated")
+        unrelated["A1"] = "Preserved sheet"
+        unrelated["B1"] = "=1+1"
         workbook_bytes = io.BytesIO()
         client_book.save(workbook_bytes)
         client_book.close()
@@ -229,7 +268,9 @@ def test_authenticated_export_template_to_protected_download(monkeypatch, tmp_pa
         assert exported.sheetnames == ["Client Data", "Unrelated"]
         assert exported["Client Data"]["A2"].value == "000731"
         assert exported["Client Data"]["B2"].value == "\u00c9lodie"
+        assert exported["Client Data"]["C2"].value == '=A2&" "&B2'
         assert exported["Unrelated"]["A1"].value == "Preserved sheet"
+        assert exported["Unrelated"]["B1"].value == "=1+1"
         exported.close()
 
         draft = client.post(f"/api/projects/{project.id}/exports", headers=headers, json={
@@ -245,6 +286,85 @@ def test_authenticated_export_template_to_protected_download(monkeypatch, tmp_pa
         assert draft_book["Review issues"].max_row >= 2
         draft_book.close()
 
+        workbook_row = db.get(ClientWorkbookTemplate, UUID(workbook_id))
+        captured_mapping = mapping.json()["mapping_config"]
+        batch = BulkUploadBatch(
+            project_id=project.id,
+            created_by_user_id=manager.id,
+            extraction_template_id=extraction_template.id,
+            extraction_template_version=extraction_template.version,
+            client_template_id=workbook_row.id,
+            expected_file_count=3,
+            status="completed",
+            summary={"configuration_snapshot": {
+                "extraction_template": {"id": str(extraction_template.id), "version": extraction_template.version},
+                "client_workbook": {
+                    "id": str(workbook_row.id),
+                    "original_filename": workbook_row.original_filename,
+                    "storage_path": workbook_row.storage_path,
+                    "mapping_config": captured_mapping,
+                    "mapping_version": "test-snapshot",
+                },
+            }},
+        )
+        db.add(batch)
+        db.flush()
+        db.add_all([
+            BulkUploadItem(batch_id=batch.id, project_id=project.id, document_id=document.id,
+                manifest_index=0, original_filename=document.original_filename,
+                status="uploaded", processing_status="completed"),
+            BulkUploadItem(batch_id=batch.id, project_id=project.id, manifest_index=1,
+                original_filename="failed.pdf", status="failed", processing_status="failed"),
+        ])
+        db.flush()
+        batch_monitor = client.get(f"/api/bulk-batches/{batch.id}/monitor", headers=headers)
+        assert batch_monitor.status_code == 200
+        assert batch_monitor.json()["counts"]["total"] == 3
+        changed_mapping = dict(workbook_row.mapping_config)
+        changed_mapping["columns"] = [
+            {**column, "column_index": 3 - column["column_index"]}
+            for column in changed_mapping["columns"]
+        ]
+        workbook_row.mapping_config = changed_mapping
+        db.commit()
+        partial_request = {
+            "mode": "verified",
+            "extraction_template_id": str(extraction_template.id),
+            "client_template_id": workbook_id,
+            "batch_id": str(batch.id),
+            "output_filename": "batch-client-records.xlsx",
+        }
+        incomplete_item = db.scalar(
+            select(BulkUploadItem).where(
+                BulkUploadItem.batch_id == batch.id,
+                BulkUploadItem.manifest_index == 1,
+            )
+        )
+        incomplete_item.status = "uploaded"
+        incomplete_item.processing_status = "pending"
+        assert client.post(f"/api/projects/{project.id}/exports", headers=headers,
+                           json=partial_request).status_code == 409
+        incomplete_item.status = "failed"
+        incomplete_item.processing_status = "failed"
+        blocked_partial = client.post(f"/api/projects/{project.id}/exports", headers=headers,
+                                      json=partial_request)
+        assert blocked_partial.status_code == 409
+        batch_created = client.post(f"/api/projects/{project.id}/exports", headers=headers,
+                                    json={**partial_request, "allow_partial": True})
+        assert batch_created.status_code == 202, batch_created.text
+        batch_export_id = batch_created.json()["job_id"]
+        assert batch_created.json()["summary"]["batch_document_counts"] == {
+            "total": 3, "included": 1, "excluded": 2,
+            "failed_or_cancelled": 1, "not_completed": 2, "duplicates": 0,
+        }
+        assert worker.execute(UUID(batch_export_id), "test-worker") is True
+        batch_download = client.get(f"/api/exports/{batch_export_id}/download")
+        assert batch_download.status_code == 200
+        batch_book = load_workbook(io.BytesIO(batch_download.content), data_only=False)
+        assert batch_book["Client Data"]["A2"].value == "000731"
+        assert batch_book["Client Data"]["B2"].value == "\u00c9lodie"
+        batch_book.close()
+
         viewer_client = TestClient(app)
         viewer_login = viewer_client.post("/api/auth/login", json={"email": viewer.email, "password": "export viewer test passphrase"})
         assert viewer_login.status_code == 200
@@ -257,13 +377,17 @@ def test_authenticated_export_template_to_protected_download(monkeypatch, tmp_pa
             stored_job = db.get(ExportJob, UUID(export_id))
             if stored_job and stored_job.artifact_path:
                 (tmp_path / stored_job.artifact_path).unlink(missing_ok=True)
+        if batch_export_id:
+            stored_job = db.get(ExportJob, UUID(batch_export_id))
+            if stored_job and stored_job.artifact_path:
+                (tmp_path / stored_job.artifact_path).unlink(missing_ok=True)
         app.dependency_overrides.pop(get_db, None)
         outer.rollback()
         db.close()
         connection.close()
 
 
-def test_public_benchmark_recognition_extraction_export_chain(monkeypatch, tmp_path):
+def test_public_benchmark_persisted_extraction_batch_client_export(monkeypatch, tmp_path):
     connection = engine.connect()
     outer = connection.begin()
     db = SessionLocal(bind=connection, join_transaction_mode="create_savepoint")
@@ -277,6 +401,7 @@ def test_public_benchmark_recognition_extraction_export_chain(monkeypatch, tmp_p
     app.dependency_overrides[get_db] = override_db
     client = TestClient(app)
     export_id = None
+    workbook_template_id = None
     try:
         project = db.scalar(select(Project).where(
             Project.name == "Milestone 2B Public Benchmark Verification"))
@@ -320,15 +445,78 @@ def test_public_benchmark_recognition_extraction_export_chain(monkeypatch, tmp_p
         csrf = login.json()["csrf_token"]
         headers = {"X-CSRF-Token": csrf}
 
+        columns = flatten_schema(template.field_schema.get("fields", []))
+        assert columns and any(column["field_path"] == "heading" for column in columns)
+        source = Workbook()
+        target = source.active
+        target.title = "Client Records"
+        for column in columns:
+            target.cell(1, columns.index(column) + 1, column["label"])
+        heading_index = next(index + 1 for index, column in enumerate(columns)
+                             if column["field_path"] == "heading")
+        target.cell(2, heading_index).number_format = "@"
+        source.create_sheet("Client Notes")["A1"] = "Retained client worksheet"
+        template_bytes = io.BytesIO()
+        source.save(template_bytes)
+        source.close()
+        original_template = template_bytes.getvalue()
+        uploaded_template = client.post(
+            f"/api/projects/{project.id}/export-templates/upload",
+            headers=headers,
+            files={"file": ("public-client-template.xlsx", original_template,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert uploaded_template.status_code == 201, uploaded_template.text
+        workbook_template_id = uploaded_template.json()["id"]
+        mapping_response = client.put(
+            f"/api/export-templates/{workbook_template_id}/mapping",
+            headers=headers,
+            json={
+                "extraction_template_id": str(template.id),
+                "worksheet": "Client Records",
+                "header_row": 1,
+                "start_row": 2,
+                "columns": [
+                    {**column, "column_index": index + 1}
+                    for index, column in enumerate(columns)
+                ],
+            },
+        )
+        assert mapping_response.status_code == 200, mapping_response.text
+        created_batch = client.post(
+            f"/api/projects/{project.id}/bulk-batches",
+            headers=headers,
+            json={
+                "expected_file_count": 1,
+                "expected_total_size": document.file_size,
+                "extraction_template_id": str(template.id),
+                "extraction_template_version": template.version,
+                "client_template_id": workbook_template_id,
+                "recognition_config": {"language": "fr", "text_mode": "printed", "quality": "clear"},
+            },
+        )
+        assert created_batch.status_code == 201, created_batch.text
+        batch_id = UUID(created_batch.json()["batch_id"])
+        batch = db.get(BulkUploadBatch, batch_id)
+        batch.status = "completed"
+        db.add(BulkUploadItem(
+            batch_id=batch.id,
+            project_id=project.id,
+            document_id=document.id,
+            manifest_index=0,
+            original_filename=document.original_filename,
+            status="uploaded",
+            processing_status="completed",
+        ))
+        db.commit()
         created = client.post(
             f"/api/projects/{project.id}/exports",
             headers=headers,
             json={
                 "mode": "draft",
                 "extraction_template_id": str(template.id),
-                "record_ids": [str(result.id)],
-                "include_evidence": True,
-                "include_summary": True,
+                "client_template_id": workbook_template_id,
+                "batch_id": str(batch.id),
                 "output_filename": "public-benchmark-chain.xlsx",
             },
         )
@@ -339,12 +527,15 @@ def test_public_benchmark_recognition_extraction_export_chain(monkeypatch, tmp_p
         download = client.get(f"/api/exports/{export_id}/download")
         assert download.status_code == 200
         workbook = load_workbook(io.BytesIO(download.content), data_only=False)
-        assert workbook["Records"].max_row == 2
-        assert workbook["Records"].cell(1, 1).value == "Heading"
-        assert workbook["Records"].cell(2, 1).value == "PROVINCE"
-        assert workbook["Evidence"].max_row >= 2
-        assert workbook["Processing summary"]["A6"].value == "Extraction template"
+        assert workbook.sheetnames == ["Client Records", "Client Notes"]
+        assert workbook["Client Records"].cell(1, heading_index).value == columns[heading_index - 1]["label"]
+        assert workbook["Client Records"].cell(2, heading_index).value == "PROVINCE"
+        assert workbook["Client Records"].cell(2, heading_index).number_format == "@"
+        assert workbook["Client Notes"]["A1"].value == "Retained client worksheet"
         workbook.close()
+        original_download = client.get(f"/api/export-templates/{workbook_template_id}/original")
+        assert original_download.status_code == 200
+        assert original_download.content == original_template
     finally:
         if export_id:
             stored_job = db.get(ExportJob, UUID(export_id))

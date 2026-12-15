@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Archive, BookOpenText, ChevronDown, ClipboardCheck, FileSpreadsheet, FolderKanban, Gauge, LogOut, Users, Workflow } from 'lucide-react'
+import { Archive, BookOpenText, ChevronDown, ClipboardCheck, FileSpreadsheet, FolderKanban, Gauge, LogOut, Play, Users, Workflow } from 'lucide-react'
 import { api } from '../services/api'
 import { useAuth } from '../auth/AuthProvider'
 import { LoadingBlock, ErrorState } from '../components/Primitives'
@@ -35,7 +35,8 @@ export function AppLayout() {
   const access = me?.projects.find((item) => item.project_id === projectId)
   const canProject = (permission: string) => isAdmin || access?.permissions.includes(permission) === true
   const scope = useMemo(() => ({ projects, project, setProjectId, canProject }), [projects, project, projectId, me])
-  const title = location.pathname.includes('guidelines') ? 'Guideline studio'
+  const title = location.pathname.includes('/process') ? 'Unified processing'
+    : location.pathname.includes('guidelines') ? 'Guideline studio'
     : location.pathname.includes('documents') || location.pathname.includes('verify') ? 'Document review'
     : location.pathname.includes('records') ? 'Record explorer'
     : location.pathname.includes('exports') ? 'Export center'
@@ -56,6 +57,7 @@ export function AppLayout() {
           <NavLink to="/projects" className={linkClass}><FolderKanban size={17} /><span>Projects</span></NavLink>
           {project && <>
             <div className="sidebar-section-name">{project.name}</div>
+            <NavLink to={`/projects/${project.id}/process`} className={linkClass}><Play size={17} /><span>Client workflow</span></NavLink>
             <NavLink to={`/projects/${project.id}/documents`} className={linkClass}><Archive size={17} /><span>Documents</span></NavLink>
             <NavLink to={`/projects/${project.id}/guidelines`} className={linkClass}><BookOpenText size={17} /><span>Guideline studio</span></NavLink>
             <NavLink to={`/projects/${project.id}/records`} className={linkClass}><ClipboardCheck size={17} /><span>Records</span></NavLink>
