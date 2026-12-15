@@ -12,6 +12,7 @@ from app.database.connection import engine, get_db
 from app.database.models import BulkUploadBatch, BulkUploadItem, Project, ProjectMembership, User
 from app.main import app
 from app.services.auth import hash_password
+from app.services.resource_monitor import resource_monitor
 
 
 def png_bytes(seed: int) -> bytes:
@@ -90,6 +91,17 @@ def test_bulk_manifest_upload_duplicate_and_persistent_history(monkeypatch, tmp_
         assert items.status_code == 200
         assert items.json()["total"] == 11
         assert any(item["status"] == "duplicate" for item in items.json()["items"])
+        candidate = next(item for item in items.json()["items"] if item["status"] == "uploaded")
+        cancelled = client.post(
+            f"/api/bulk-batches/{batch_id}/items/{candidate['item_id']}/cancel",
+            headers=headers,
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["processing_status"] == "cancelled"
+        monitor = client.get(f"/api/bulk-batches/{batch_id}/monitor")
+        assert monitor.status_code == 200
+        assert "cpu_percent" in monitor.json()["resources"]
+        assert "worker_available" in monitor.json()["worker"]
 
         history = client.get(f"/api/projects/{project.id}/bulk-batches")
         assert history.status_code == 200
@@ -99,6 +111,15 @@ def test_bulk_manifest_upload_duplicate_and_persistent_history(monkeypatch, tmp_
         outer.rollback()
         db.close()
         connection.close()
+
+
+def test_resource_snapshot_contains_measured_fields_and_safe_telemetry():
+    snapshot = resource_monitor.snapshot()
+    assert "cpu_percent" in snapshot
+    assert "ram_percent" in snapshot
+    assert "disk_free_gb" in snapshot
+    assert "throttled" in snapshot
+    assert isinstance(snapshot["telemetry_available"], dict)
 
 
 def test_bulk_upload_rejects_unsupported_file_and_records_failure(monkeypatch, tmp_path):

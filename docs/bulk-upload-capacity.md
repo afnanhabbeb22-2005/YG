@@ -17,6 +17,24 @@ Audit date: 2026-12-15. Milestone 7A adds a persistent bulk-ingestion manifest a
 | Duplicate handling | SHA-256 is calculated from streamed bytes within the authorized project. Default is `record_duplicate`; `allow_duplicate` creates intentional separate documents. |
 | Processing queue | Batches use PostgreSQL history plus Redis wake-up queue and reuse existing document rendering, preprocessing, recognition, extraction and Excel services. |
 
+## Milestone 7B processing controls
+
+| Setting | Default |
+|---|---:|
+| `BATCH_MAX_CONCURRENT_DOCUMENTS` | 2 |
+| `BATCH_MAX_CONCURRENT_RENDER` | 2 |
+| `BATCH_MAX_CONCURRENT_PREPROCESS` | 2 |
+| `BATCH_MAX_CONCURRENT_OCR` | 1 |
+| `BATCH_MAX_CONCURRENT_EXTRACTION` | 1 |
+| `PROCESS_CPU_MAX_PERCENT` | 85 |
+| `PROCESS_RAM_MAX_PERCENT` | 85 |
+| `PROCESS_DISK_MIN_GB` | 10 |
+| `PROCESS_GPU_MAX_PERCENT` | 85 |
+| `PROCESS_VRAM_MAX_PERCENT` | 85 |
+| `PROCESS_QUEUE_MAX_DEPTH` | 100 |
+
+Stage-level claims and retry metadata are stored in PostgreSQL. GPU, VRAM and CPU telemetry are measured locally where available; unavailable telemetry is reported as unavailable rather than invented.
+
 **Is selecting 1,000 images supported?** The backend supports 1,000-file logical batches and the frontend can submit them with three concurrent resumable individual requests. This is ingestion support, not yet proof of 1,000-image recognition/extraction throughput. Full OCR/LLM capacity requires staged measured inference testing.
 
 ## Recommended next ingestion work

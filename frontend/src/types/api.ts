@@ -122,6 +122,36 @@ export interface BulkBatchItem {
   extraction_job_id: string | null
   error_message: string | null
 }
+export interface BulkMonitor {
+  batch: BulkBatch
+  counts: Record<string, number>
+  stage_counts: Record<string, number>
+  worker: {
+    claimed: boolean
+    claim_expires_at: string | null
+    queue_depth: number | null
+    worker_available: boolean | null
+  }
+  performance: {
+    elapsed_seconds: number | null
+    documents_per_minute: number | null
+    estimated_remaining_seconds: number | null
+  }
+  resources: {
+    cpu_percent: number | null
+    ram_percent: number | null
+    ram_available_gb: number | null
+    process_rss_mb: number | null
+    disk_free_gb: number | null
+    gpu_percent: number | null
+    vram_percent: number | null
+    vram_used_mb: number | null
+    vram_total_mb: number | null
+    throttled: boolean
+    telemetry_available: Record<string, boolean>
+  }
+  recent_errors: Array<{ item_id: string; manifest_index: number; error: string | null; stage: string; retry_count: number }>
+}
 export interface FieldDefinition {
   field_id: string
   display_name: string

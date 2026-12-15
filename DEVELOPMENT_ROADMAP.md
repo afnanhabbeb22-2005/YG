@@ -89,6 +89,16 @@ Remaining: run authenticated browser end-to-end checks with a provisioned admini
 
 Remaining: export is bounded by local disk availability and client workbook feature support; there is no retention/cleanup policy or durable batch-upload manifest. Representative production workbooks and records should be exercised before relying on advanced Excel features.
 
+## Milestone 7B: High-performance processing, resource optimization and recovery
+
+**Status (2026-12-15): implemented and verified locally.** See [MILESTONE_7B_REPORT.md](MILESTONE_7B_REPORT.md).
+
+- Additive stage checkpoints, retry metadata and durable item/batch claims.
+- Bounded document-level concurrency and measured CPU/RAM/disk/GPU/VRAM throttling.
+- Individual item cancellation/retry and worker restart recovery.
+- Real batch monitoring and Export Center batch selection.
+- Reproducible sequential versus parallel synthetic upload benchmark; real inference throughput remains a separately approved test.
+
 ## Milestone 7A: Large-scale document ingestion and automated batch processing
 
 **Status (2026-12-15): implementation complete; staged verification is in progress.** See [MILESTONE_7A_REPORT.md](MILESTONE_7A_REPORT.md) and [bulk-upload-capacity.md](docs/bulk-upload-capacity.md).

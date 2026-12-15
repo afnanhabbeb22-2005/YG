@@ -60,6 +60,7 @@ def _batch_json(batch: BulkUploadBatch):
         "extraction_template_version": batch.extraction_template_version,
         "client_template_id": str(batch.client_template_id) if batch.client_template_id else None,
         "summary": batch.summary,
+        "metrics": batch.metrics,
         "created_at": batch.created_at,
         "updated_at": batch.updated_at,
         "completed_at": batch.completed_at,
@@ -131,6 +132,7 @@ def _reserve_upload_slot() -> str | None:
     token = uuid.uuid4().hex
     try:
         current = redis_client.incr("historical-ai:bulk-upload-active")
+        redis_client.expire("historical-ai:bulk-upload-active", 3600)
         if current > settings.BULK_MAX_CONCURRENT_UPLOADS:
             redis_client.decr("historical-ai:bulk-upload-active")
             return None
@@ -521,6 +523,8 @@ def retry_bulk_batch(batch_id: uuid.UUID, db: Session = Depends(get_db), user: U
     for item in failed:
         item.processing_status = "pending"
         item.error_message = None
+        item.next_retry_at = None
+        item.permanent_error = False
     batch.status = "queued"
     batch.error_message = None
     batch.completed_at = None
@@ -547,6 +551,8 @@ def retry_bulk_item(batch_id: uuid.UUID, item_id: uuid.UUID,
     elif item.processing_status in {"failed", "cancelled"}:
         item.processing_status = "pending"
         item.error_message = None
+        item.next_retry_at = None
+        item.permanent_error = False
         batch.status = "queued"
         batch.completed_at = None
         try:
@@ -558,4 +564,90 @@ def retry_bulk_item(batch_id: uuid.UUID, item_id: uuid.UUID,
     db.commit()
     return list_bulk_items(batch_id, 1, 500, db, user)["items"][0] if False else {
         "item_id": str(item.id), "status": item.status, "processing_status": item.processing_status,
+    }
+
+
+@router.post("/bulk-batches/{batch_id}/items/{item_id}/cancel", status_code=200)
+def cancel_bulk_item(batch_id: uuid.UUID, item_id: uuid.UUID,
+                     db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    batch = db.get(BulkUploadBatch, batch_id)
+    item = db.get(BulkUploadItem, item_id)
+    if not batch or not item or item.batch_id != batch_id:
+        raise HTTPException(404, "Bulk batch item not found")
+    if item.processing_status in {"completed", "cancelled"}:
+        return {
+            "item_id": str(item.id),
+            "processing_status": item.processing_status,
+            "processing_stage": item.processing_stage,
+        }
+    item.processing_status = "cancelled"
+    item.processing_stage = "cancelled"
+    item.claimed_by = None
+    item.claim_expires_at = None
+    item.error_message = None
+    db.commit()
+    return {
+        "item_id": str(item.id),
+        "processing_status": item.processing_status,
+        "processing_stage": item.processing_stage,
+    }
+
+
+@router.get("/bulk-batches/{batch_id}/monitor")
+def monitor_bulk_batch(batch_id: uuid.UUID, db: Session = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    from app.services.resource_monitor import resource_monitor
+
+    batch = db.get(BulkUploadBatch, batch_id)
+    if not batch:
+        raise HTTPException(404, "Bulk upload batch not found")
+    items = db.scalars(select(BulkUploadItem).where(BulkUploadItem.batch_id == batch_id)).all()
+    counts = {
+        "total": len(items),
+        "completed": sum(item.processing_status == "completed" for item in items),
+        "failed": sum(item.processing_status == "failed" for item in items),
+        "processing": sum(item.processing_status == "processing" for item in items),
+        "queued": sum(item.processing_status in {"pending", "failed"} for item in items),
+        "cancelled": sum(item.processing_status == "cancelled" for item in items),
+        "duplicates": batch.duplicate_count,
+        "retry_count": sum(item.retry_count or 0 for item in items),
+    }
+    stage_counts = {}
+    for item in items:
+        stage_counts[item.processing_stage] = stage_counts.get(item.processing_stage, 0) + 1
+    elapsed = batch.metrics.get("elapsed_seconds")
+    dpm = batch.metrics.get("documents_per_minute")
+    remaining = None
+    if dpm and dpm > 0:
+        remaining = round((counts["total"] - counts["completed"] - counts["cancelled"]) / dpm * 60, 1)
+    try:
+        queue_depth = redis_client.llen(BATCH_QUEUE)
+    except Exception:
+        queue_depth = None
+    try:
+        worker_available = bool(redis_client.exists("recognition:worker:leader"))
+    except Exception:
+        worker_available = None
+    return {
+        "batch": _batch_json(batch),
+        "counts": counts,
+        "stage_counts": stage_counts,
+        "worker": {
+            "claimed": bool(batch.claimed_by),
+            "claim_expires_at": batch.claim_expires_at,
+            "queue_depth": queue_depth,
+            "worker_available": worker_available,
+        },
+        "performance": {
+            "elapsed_seconds": elapsed,
+            "documents_per_minute": dpm,
+            "estimated_remaining_seconds": remaining,
+        },
+        "resources": resource_monitor.snapshot(),
+        "recent_errors": [
+            {"item_id": str(item.id), "manifest_index": item.manifest_index,
+             "error": item.error_message, "stage": item.processing_stage,
+             "retry_count": item.retry_count}
+            for item in items if item.error_message
+        ][:50],
     }

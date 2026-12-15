@@ -49,6 +49,12 @@ export function DocumentsPage() {
   useEffect(() => {
     if (activeBatchQuery.data) setBulkBatch(activeBatchQuery.data)
   }, [activeBatchQuery.data])
+  const monitorQuery = useQuery({
+    queryKey: ['bulk-monitor', bulkBatch?.batch_id],
+    queryFn: () => api.bulkMonitor(bulkBatch!.batch_id),
+    enabled: !!bulkBatch?.batch_id,
+    refetchInterval: bulkBatch && ['queued', 'processing', 'running', 'cancel_requested'].includes(bulkBatch.status) ? 3000 : false,
+  })
 
   const uploadFiles = async (files: File[]) => {
     const preview = files.slice(0, 2000)
@@ -136,6 +142,20 @@ export function DocumentsPage() {
           <button className="button button-secondary button-small" disabled={['completed', 'cancelled'].includes(bulkBatch.status)} onClick={async () => setBulkBatch(await api.cancelBulkBatch(bulkBatch.batch_id))}>Cancel batch</button>
           <button className="button button-quiet button-small" disabled={!['failed', 'cancelled'].includes(bulkBatch.status)} onClick={async () => setBulkBatch(await api.retryBulkBatch(bulkBatch.batch_id))}>Retry failed</button>
         </div>
+      </div>}
+      {monitorQuery.data && <div className="bulk-monitor">
+        <div><b>Completed</b><span>{monitorQuery.data.counts.completed}</span></div>
+        <div><b>Processing</b><span>{monitorQuery.data.counts.processing}</span></div>
+        <div><b>Queued</b><span>{monitorQuery.data.counts.queued}</span></div>
+        <div><b>Failed</b><span>{monitorQuery.data.counts.failed}</span></div>
+        <div><b>Duplicates</b><span>{monitorQuery.data.counts.duplicates}</span></div>
+        <div><b>CPU</b><span>{monitorQuery.data.resources.cpu_percent === null ? 'Unavailable' : `${monitorQuery.data.resources.cpu_percent.toFixed(1)}%`}</span></div>
+        <div><b>RAM</b><span>{monitorQuery.data.resources.ram_percent === null ? 'Unavailable' : `${monitorQuery.data.resources.ram_percent.toFixed(1)}%`}</span></div>
+        <div><b>GPU</b><span>{monitorQuery.data.resources.gpu_percent === null ? 'Unavailable' : `${monitorQuery.data.resources.gpu_percent.toFixed(1)}%`}</span></div>
+        <div><b>VRAM</b><span>{monitorQuery.data.resources.vram_percent === null ? 'Unavailable' : `${monitorQuery.data.resources.vram_percent.toFixed(1)}%`}</span></div>
+        <div><b>Queue depth</b><span>{monitorQuery.data.worker.queue_depth ?? 'Unavailable'}</span></div>
+        <div><b>Processed/min</b><span>{monitorQuery.data.performance.documents_per_minute?.toFixed(1) ?? 'Unavailable'}</span></div>
+        <div><b>Remaining</b><span>{monitorQuery.data.performance.estimated_remaining_seconds === null ? 'Unavailable' : `${monitorQuery.data.performance.estimated_remaining_seconds}s`}</span></div>
       </div>}
       {bulkStatuses.length > 0 && <div className="upload-queue">{bulkStatuses.slice(0, 20).map((item, index) => <div className="upload-row" key={`${item.name}-${index}`}><FileText size={16} /><span>{item.name}</span><div className="upload-progress"><i style={{ width: `${Math.round(item.progress * 100)}%` }} /></div><small>{item.status === 'uploading' ? `${Math.round(item.progress * 100)}%` : item.status}</small>{item.error && <em>{item.error}</em>}</div>)}</div>}
       {bulkHistory.data?.items.length ? <div className="bulk-history"><span className="eyebrow">Recent batches</span>{bulkHistory.data.items.slice(0, 10).map((item) => <button key={item.batch_id} className="bulk-history-row" onClick={async () => setBulkBatch(await api.bulkBatch(item.batch_id))}><b>{item.status}</b><span>{item.uploaded_count} uploaded · {item.processed_count} processed</span><small>{new Date(item.created_at).toLocaleString()}</small></button>)}</div> : null}

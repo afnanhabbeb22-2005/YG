@@ -152,4 +152,10 @@ Limits are not hardware guarantees: 100 MB per file, 2,000 files per batch, 20 G
 
 Changed implementation areas include [backend/app/api/bulk.py](backend/app/api/bulk.py), [backend/app/services/bulk_processor.py](backend/app/services/bulk_processor.py), [backend/app/worker.py](backend/app/worker.py), [frontend/src/pages/DocumentsPage.tsx](frontend/src/pages/DocumentsPage.tsx), and [MILESTONE_7A_REPORT.md](MILESTONE_7A_REPORT.md).
 
+## Milestone 7B update (2026-12-15)
+
+Milestone 7B implementation adds stage checkpoints, durable claims, retry metadata, bounded document concurrency and measured resource telemetry. Migration `6f4a7b8c9d0e` is applied. Batch monitoring reports measured CPU, RAM, process RSS, disk, optional GPU/VRAM, queue depth and worker availability. Individual item cancellation/retry and batch restart recovery are implemented. Verification: 36 backend tests and 6 frontend tests passed, TypeScript and production build passed.
+
+Real inference throughput remains unverified. A synthetic `benchmark_bulk_parallel.py` runner compares sequential and three-concurrency HTTP/DB ingestion without OCR or extraction claims.
+
 **Next milestone:** Milestone 7 representative OCR validation and production hardening, with authenticated browser workflow checks, runtime database role separation, validated Italian/handwriting routes, and secure baseline-segmentation support.

@@ -249,4 +249,8 @@ input:disabled, textarea:disabled, select:disabled { color: #82908f; background:
 .bulk-history { display: grid; gap: 6px; }
 .bulk-history-row { display: grid; grid-template-columns: 110px 1fr auto; gap: 12px; align-items: center; text-align: left; border: 1px solid var(--line); border-radius: 7px; background: #fff; padding: 9px 11px; cursor: pointer; }
 .bulk-history-row span,.bulk-history-row small { color: var(--muted); font-size: 11px; }
+.bulk-monitor { display: grid; grid-template-columns: repeat(6, minmax(90px, 1fr)); gap: 7px; }
+.bulk-monitor div { display: grid; gap: 3px; border: 1px solid var(--line); border-radius: 7px; padding: 8px; background: #fff; }
+.bulk-monitor b { font-size: 10px; color: var(--muted); }
+.bulk-monitor span { font-size: 13px; }
 @media (max-width: 680px) { .bulk-workflow-head { align-items: stretch; flex-direction: column; } .bulk-workflow-head .field-label { min-width: 0; } .bulk-history-row { grid-template-columns: 1fr; } }

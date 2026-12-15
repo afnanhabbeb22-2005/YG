@@ -2,7 +2,7 @@ import type {
   AuditEvent, DocumentItem, ExtractionResult, FieldDefinition, FieldSchema, Guideline,
   MeResponse, Membership, Page, Paged, ProcessingJob, Project, ProjectSummary,
   RecognitionResult, Template, User, ClientWorkbookTemplate, ExportJob,
-  BulkBatch, BulkBatchItem,
+  BulkBatch, BulkBatchItem, BulkMonitor,
 } from '../types/api'
 
 const CSRF_KEY = 'archive.csrf'
@@ -96,6 +96,10 @@ export const api = {
     request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/cancel`, json('POST')),
   retryBulkBatch: (batchId: string) =>
     request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/retry`, json('POST')),
+  cancelBulkItem: (batchId: string, itemId: string) =>
+    request<{ item_id: string; processing_status: string; processing_stage: string }>(`/api/bulk-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(itemId)}/cancel`, json('POST')),
+  bulkMonitor: (batchId: string) =>
+    request<BulkMonitor>(`/api/bulk-batches/${encodeURIComponent(batchId)}/monitor`),
   renderDocument: (id: string) => request<{ document_id: string; total_pages: number; pages: Page[] }>(
     `/api/documents/${encodeURIComponent(id)}/render`, json('POST')),
   pages: (documentId: string) => request<Page[]>(`/api/documents/${encodeURIComponent(documentId)}/pages`),

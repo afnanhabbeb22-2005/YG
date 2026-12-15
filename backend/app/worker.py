@@ -9,14 +9,14 @@ import logging
 import os
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from uuid import UUID
 
 from sqlalchemy import select, update
 
 from app.database.connection import SessionLocal, redis_client
-from app.database.models import ExportJob, ProcessingJob, BulkUploadBatch
+from app.database.models import ExportJob, ProcessingJob, BulkUploadBatch, BulkUploadItem
 from app.services.ocr.job_service import RecognitionJobService
 from app.services.ocr.recognition_service import recognition_service
 from app.services.extraction.job_service import extraction_job_service
@@ -74,6 +74,16 @@ def execute(job_id: UUID, worker_id: str):
         try:
             batch = db.get(BulkUploadBatch, job_id)
             if batch is not None:
+                result = db.execute(update(BulkUploadBatch).where(
+                    BulkUploadBatch.id == job_id,
+                    BulkUploadBatch.status.in_(["queued", "processing", "running"]),
+                    (BulkUploadBatch.claim_expires_at.is_(None) |
+                     (BulkUploadBatch.claim_expires_at < datetime.now(timezone.utc))),
+                ).values(status="processing", claimed_by=worker_id,
+                         claim_expires_at=datetime.now(timezone.utc) + timedelta(minutes=20)))
+                db.commit()
+                if result.rowcount != 1:
+                    return False
                 return bulk_processor.process(db, job_id)
             result = db.execute(update(ExportJob).where(
                 ExportJob.id == job_id, ExportJob.status == "queued").values(
@@ -154,6 +164,15 @@ def main():
         for row in stale_batches:
             row.status, row.progress = "queued", 0
             redis_client.lpush(BATCH_QUEUE, str(row.id))
+        stale_items = db.scalars(select(BulkUploadItem).where(
+            BulkUploadItem.processing_status == "processing",
+            (BulkUploadItem.claim_expires_at.is_(None) |
+             (BulkUploadItem.claim_expires_at < datetime.now(timezone.utc))))).all()
+        for item in stale_items:
+            item.processing_status = "pending"
+            item.processing_stage = "recovery"
+            item.claimed_by = None
+            item.claim_expires_at = None
         db.commit()
     finally:
         db.close()

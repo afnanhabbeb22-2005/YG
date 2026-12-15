@@ -38,12 +38,14 @@ export function ExportCenterPage() {
   const [worksheet, setWorksheet] = useState(''); const [headerRow, setHeaderRow] = useState(1); const [startRow, setStartRow] = useState(2)
   const [inspect, setInspect] = useState(false); const [mappingDraft, setMappingDraft] = useState<Array<{ column_index: number; header: string; field_path: string }>>([])
   const [activeJob, setActiveJob] = useState('')
+  const [batchId, setBatchId] = useState('')
 
   const templates = useQuery({ queryKey: ['templates', projectId], queryFn: () => api.templates(projectId), enabled: !!projectId })
   const docs = useQuery({ queryKey: ['documents', projectId], queryFn: () => api.documents(projectId), enabled: !!projectId })
   const recordsParams = useMemo(() => new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE), ...(documentId ? { document_id: documentId } : {}), ...(templateId ? { template_id: templateId } : {}) }), [page, documentId, templateId])
   const records = useQuery({ queryKey: ['records', projectId, recordsParams.toString()], queryFn: () => api.records(projectId, recordsParams), enabled: !!projectId && !!templateId })
   const workbookTemplates = useQuery({ queryKey: ['client-export-templates', projectId], queryFn: () => api.clientExportTemplates(projectId), enabled: !!projectId && canExport })
+  const batches = useQuery({ queryKey: ['bulk-batches', projectId], queryFn: () => api.bulkBatches(projectId), enabled: !!projectId && canExport })
   const selectedWorkbook = workbookTemplates.data?.find((item) => item.id === clientTemplateId)
   const savedMapping = selectedWorkbook?.mapping_config as { extraction_template_id?: string; worksheet?: string; header_row?: number; start_row?: number } | null
   const extractionTemplate = templates.data?.find((item) => item.id === templateId)
@@ -83,6 +85,7 @@ export function ExportCenterPage() {
   }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ['client-export-templates', projectId] }); notify('Mapping saved and approved for this project.', 'success') }, onError: (error) => notify(error.message, 'error') })
   const create = useMutation({ mutationFn: () => api.createExport(projectId, {
     mode, extraction_template_id: templateId, client_template_id: clientTemplateId || null,
+    batch_id: batchId || null,
     document_id: selected.length ? null : documentId || null, record_ids: selected,
     output_filename: filename, sort_by: sortBy, columns: clientTemplateId ? [] : dynamicColumns, blank_values: blankValues,
     include_issues: includeIssues, include_evidence: includeEvidence, include_summary: includeSummary,
@@ -113,7 +116,8 @@ export function ExportCenterPage() {
         <section className="surface export-setup">
           <div className="section-heading"><span className="export-step">01</span><div><h2>Choose records</h2><p>Export all matching records, a document, or selected rows on the current result page.</p></div></div>
           <div className="export-controls"><label className="field-label">Approved extraction template<select value={templateId} onChange={(event) => setTemplateId(event.target.value)}><option value="">Choose a template</option>{allTemplates.map((item) => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}</select></label>
-            <label className="field-label">Document scope<select value={documentId} onChange={(event) => setDocumentId(event.target.value)}><option value="">Entire project</option>{(docs.data ?? []).map((doc) => <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}</select></label></div>
+            <label className="field-label">Document scope<select value={documentId} onChange={(event) => { setDocumentId(event.target.value); if (event.target.value) setBatchId('') }}><option value="">Entire project</option>{(docs.data ?? []).map((doc) => <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}</select></label>
+            <label className="field-label">Bulk batch scope<select value={batchId} onChange={(event) => { setBatchId(event.target.value); if (event.target.value) setDocumentId('') }}><option value="">No batch restriction</option>{(batches.data?.items ?? []).map((batch) => <option key={batch.batch_id} value={batch.batch_id}>{batch.batch_id.slice(0,8)} · {batch.status} · {batch.processed_count}/{batch.uploaded_count}</option>)}</select></label></div>
           <div className="mode-options"><label className={`mode-option ${mode === 'verified' ? 'mode-option-active' : ''}`}><input type="radio" name="export-mode" checked={mode === 'verified'} onChange={() => setMode('verified')} /><b>Verified export</b><span>Only human-approved records are included. Unresolved records are counted and excluded.</span></label>
             <label className={`mode-option ${mode === 'draft' ? 'mode-option-active' : ''}`}><input type="radio" name="export-mode" checked={mode === 'draft'} onChange={() => setMode('draft')} /><b>Draft export</b><span>Includes unreviewed records and marks their review state in optional issue details.</span></label></div>
           {mode === 'draft' && <div className="callout-warning">Draft data is unverified and is not client-ready. Missing or unsupported values remain blank unless status markers are selected.</div>}
