@@ -15,7 +15,7 @@ from app.config import settings
 from app.database.connection import get_db
 from app.database.models import (ClientWorkbookTemplate, Document, DocumentPage, ExportJob,
                                  ExtractionResult, ExtractionTemplate, Guideline, ProcessingJob,
-                                 ProjectMembership, User, UserSession)
+                                 ProjectMembership, User, UserSession, BulkUploadBatch)
 
 SESSION_COOKIE = "hdai_session"
 CSRF_COOKIE = "hdai_csrf"
@@ -146,8 +146,18 @@ async def _permission_for(request: Request, db: Session, user: User) -> tuple[UU
                          "templates": "guideline.manage" if method == "POST" else "guideline.read",
                          "export-templates": "export.create" if method in {"POST", "PUT"} else "export.read",
                          "exports": "export.create" if method == "POST" else "export.read",
+                         "bulk-batches": "document.upload" if method == "POST" else "document.read",
                          "records": "record.read", "workspace": "document.read",
                          "workflow-summary": "record.read", "audit-events": "audit.read"}.get(leaf, permission)
+    elif len(parts) >= 3 and parts[:2] == ["api", "bulk-batches"]:
+        try:
+            batch = db.get(BulkUploadBatch, UUID(parts[2]))
+        except ValueError:
+            batch = None
+        project_id = batch.project_id if batch else None
+        permission = "document.process" if method == "POST" else "document.read"
+        if len(parts) > 3 and parts[3] == "files":
+            permission = "document.upload"
     elif len(parts) >= 3 and parts[:2] == ["api", "documents"]:
         if parts[2] == "upload":
             try:

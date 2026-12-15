@@ -142,4 +142,14 @@ Dynamic XLSX generation, client workbook mapping and the Export Center are imple
 
 Limitations: client `.xlsx` workbooks are capped at 20 MB compressed / 150 MB expanded, 2,000 ZIP entries and 2 million cells; formula cells are rejected and advanced workbook features may not survive openpyxl. Generated export storage has no retention policy or disk quota. There is no export cancellation route, and 1,000-file upload remains sequential and unverified with no aggregate size/disk check or server-side batch manifest. See the report for remaining details.
 
+## Milestone 7A update (2026-12-15)
+
+Large-scale document ingestion implementation is complete and migration `7a1b2c3d4e5f` is applied. The system now has persistent project batch and file-item rows, streamed resumable individual uploads, SHA-256 duplicate detection, configurable file/count/aggregate/disk limits, Redis upload-slot protection, batch start/resume/cancel/retry APIs and server batch history. The worker can coordinate existing rendering, preprocessing, recognition and extraction services for an uploaded batch. Batch records can be scoped through the existing Excel export API.
+
+Verification: full backend suite **35 passed**; focused bulk/export suite **8 passed**; frontend **6 Vitest tests passed**, TypeScript passed and the production build passed. Synthetic staged uploads measured 10 files in 1.060 s, 100 files in 7.851 s, 500 in 38.819 s and 1,000 in 79.296 s, with zero HTTP upload failures and database/storage changes rolled back.
+
+Limits are not hardware guarantees: 100 MB per file, 2,000 files per batch, 20 GB aggregate, 3 simultaneous uploads and a 10 GB free-disk reserve are configurable defaults. Full 1,000-image OCR/LLM throughput remains unverified and is not claimed.
+
+Changed implementation areas include [backend/app/api/bulk.py](backend/app/api/bulk.py), [backend/app/services/bulk_processor.py](backend/app/services/bulk_processor.py), [backend/app/worker.py](backend/app/worker.py), [frontend/src/pages/DocumentsPage.tsx](frontend/src/pages/DocumentsPage.tsx), and [MILESTONE_7A_REPORT.md](MILESTONE_7A_REPORT.md).
+
 **Next milestone:** Milestone 7 representative OCR validation and production hardening, with authenticated browser workflow checks, runtime database role separation, validated Italian/handwriting routes, and secure baseline-segmentation support.

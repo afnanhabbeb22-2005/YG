@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database.connection import get_db, redis_client
 from app.database.models import (ClientWorkbookTemplate, Document, ExportJob, ExtractionAuditEvent,
-                                 ExtractionResult, ExtractionTemplate, Project, User)
+                                 ExtractionResult, ExtractionTemplate, Project, User, BulkUploadBatch, BulkUploadItem)
 from app.schemas.exports import ExportRequest, MappingConfig
 from app.services.auth import get_current_user
 from app.services.exports.engine import (MAX_WORKBOOK_BYTES, flatten_schema, generate_workbook,
@@ -172,6 +172,10 @@ def create_export(project_id: uuid.UUID, payload: ExportRequest,
         scoped_document = db.get(Document, payload.document_id)
         if not scoped_document or scoped_document.project_id != project_id:
             raise HTTPException(404, "Document not found in this project")
+    if payload.batch_id:
+        batch = db.get(BulkUploadBatch, payload.batch_id)
+        if not batch or batch.project_id != project_id:
+            raise HTTPException(404, "Batch not found in this project")
     template = db.get(ExtractionTemplate, payload.extraction_template_id)
     if not template or template.project_id != project_id or not template.is_approved:
         raise HTTPException(422, "An approved extraction template in this project is required")
@@ -210,6 +214,9 @@ def create_export(project_id: uuid.UUID, payload: ExportRequest,
              .where(Document.project_id == project_id, ExtractionResult.template_id == template.id))
     if payload.document_id:
         query = query.where(ExtractionResult.document_id == payload.document_id)
+    if payload.batch_id:
+        query = (query.join(BulkUploadItem, BulkUploadItem.document_id == ExtractionResult.document_id)
+                 .where(BulkUploadItem.batch_id == payload.batch_id))
     if payload.record_ids:
         query = query.where(ExtractionResult.id.in_(payload.record_ids))
     if payload.sort_by == "newest_first":

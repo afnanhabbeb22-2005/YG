@@ -1,22 +1,23 @@
 # Current bulk document upload capacity
 
-Audit date: 2026-12-14; source and implementation verified 2026-12-15. This describes the existing Milestone 5B upload path, not a claim of tested 1,000-file ingestion capacity.
+Audit date: 2026-12-15. Milestone 7A adds a persistent bulk-ingestion manifest and staged upload benchmark. A 1,000-file logical batch is supported by the backend contract, but full 1,000-image recognition/extraction throughput remains a staged/approval-gated load test.
 
 | Limit or behavior | Current implementation |
 |---|---|
-| Per-file size | 100 MB, checked while the backend copies 1 MB chunks; the frontend applies the same per-file limit. |
+| Per-file size | Configurable `MAX_UPLOAD_SIZE_MB`, default 100 MB. The backend validates actual streamed bytes in 1 MB chunks. |
 | Document formats | PDF, JPG/JPEG, PNG, TIF/TIFF and WebP; extension and file content are checked. |
-| Files per request | One file per multipart request. There is no batch upload endpoint. |
-| Frontend batch count | The picker supports multiple selection and has no explicit selected-file count cap. It sends each file sequentially. The local status list retains only 20 entries for display, while the upload loop continues through the selection. |
-| Total selected batch bytes | No aggregate batch-size limit; each file is checked separately. |
-| Upload concurrency | One upload request at a time in the current frontend. |
+| Logical batch file count | Configurable `BULK_MAX_FILES`, default 2,000. |
+| Files per request | One streamed file per multipart request. A logical batch is identified by `batch_id`. |
+| Frontend batch count | Multiple selection and folder selection are supported. 2,000 files is the UI safety cap per batch and status display is bounded to 20 entries. |
+| Total selected batch bytes | Configurable `BULK_MAX_AGGREGATE_SIZE_MB`, default 20,000 MB. Actual received byte sums are checked by the backend. |
+| Upload concurrency | Configurable `BULK_MAX_CONCURRENT_UPLOADS`, default 3. Redis-backed slot counting prevents excess simultaneous uploads. |
 | PDF pages | Upload itself does not impose a page count. Rendering rejects PDFs above 500 pages. |
 | Rendered image dimensions | Renderer limit is 50,000,000 pixels per page/frame. This is checked during rendering, not an aggregate upload quota. |
-| Disk capacity | No preflight free-space or project quota check. Storage errors are reported when writes fail. |
-| Duplicate handling | No content-hash deduplication. Each upload gets a new UUID and is stored as another document. |
-| Processing queue | Upload saves the source synchronously. Recognition/extraction are separate per-document jobs in PostgreSQL with Redis notifications; the worker defaults to four concurrent jobs and allows 1–6. |
+| Disk capacity | Configurable `BULK_MIN_FREE_DISK_GB`, default 10 GB reserve. Atomic temp writes and `os.replace` are used. |
+| Duplicate handling | SHA-256 is calculated from streamed bytes within the authorized project. Default is `record_duplicate`; `allow_duplicate` creates intentional separate documents. |
+| Processing queue | Batches use PostgreSQL history plus Redis wake-up queue and reuse existing document rendering, preprocessing, recognition, extraction and Excel services. |
 
-**Is selecting 1,000 images supported?** The HTML input does not reject a 1,000-file selection by count, but this is not a reliable bulk-ingestion capability: uploads are sequential individual requests, aggregate bytes and free disk are not bounded, there is no batch-level progress/retry object on the server, and this volume has not been tested. The interface should not promise 1,000-file batch ingestion. A project can contain many documents, and the new export worker handles existing extraction records without loading their source images.
+**Is selecting 1,000 images supported?** The backend supports 1,000-file logical batches and the frontend can submit them with three concurrent resumable individual requests. This is ingestion support, not yet proof of 1,000-image recognition/extraction throughput. Full OCR/LLM capacity requires staged measured inference testing.
 
 ## Recommended next ingestion work
 

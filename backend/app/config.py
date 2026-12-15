@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     # File storage configuration
     STORAGE_ROOT: Path = BASE_DIR.parent / "storage"
     MAX_UPLOAD_SIZE_MB: int = 100
+    BULK_MAX_FILES: int = 2000
+    BULK_MAX_AGGREGATE_SIZE_MB: int = 20000
+    BULK_MAX_CONCURRENT_UPLOADS: int = 3
+    BULK_MIN_FREE_DISK_GB: int = 10
 
     AUTH_COOKIE_SECURE: bool = False
     AUTH_SESSION_HOURS: int = 12

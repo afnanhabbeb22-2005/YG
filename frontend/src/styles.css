@@ -237,3 +237,16 @@ input:disabled, textarea:disabled, select:disabled { color: #82908f; background:
 .export-history .section-heading { margin-bottom: 14px; }
 @media (max-width: 1040px) { .export-grid { grid-template-columns: 1fr; } }
 @media (max-width: 680px) { .export-setup,.export-history,.export-active-job { padding: 15px; } .mode-options,.export-controls { grid-template-columns: 1fr; } .export-column-row { grid-template-columns: 30px 1fr 65px; } .export-column-row code { grid-column: 2 / 4; } .mapping-row { grid-template-columns: 30px 90px 1fr; } .client-template-title { flex-wrap: wrap; } }
+.bulk-workflow { margin: 14px 0; padding: 18px; display: grid; gap: 12px; }
+.bulk-workflow-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
+.bulk-workflow-head h3 { margin: 4px 0 0; }
+.bulk-workflow-head .field-label { min-width: 280px; }
+.bulk-option { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.bulk-progress-card { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.bulk-progress-card > div:first-child { display: flex; justify-content: space-between; gap: 12px; }
+.bulk-progress-card span { color: var(--muted); font-size: 11px; }
+.bulk-progress-card em { color: var(--danger); font-style: normal; font-size: 11px; }
+.bulk-history { display: grid; gap: 6px; }
+.bulk-history-row { display: grid; grid-template-columns: 110px 1fr auto; gap: 12px; align-items: center; text-align: left; border: 1px solid var(--line); border-radius: 7px; background: #fff; padding: 9px 11px; cursor: pointer; }
+.bulk-history-row span,.bulk-history-row small { color: var(--muted); font-size: 11px; }
+@media (max-width: 680px) { .bulk-workflow-head { align-items: stretch; flex-direction: column; } .bulk-workflow-head .field-label { min-width: 0; } .bulk-history-row { grid-template-columns: 1fr; } }

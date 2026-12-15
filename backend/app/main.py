@@ -13,6 +13,7 @@ from app.api.extraction import router as extraction_router
 from app.api.guidelines import router as guidelines_router
 from app.api.extraction_review import router as extraction_review_router
 from app.api.exports import router as exports_router
+from app.api.bulk import router as bulk_router
 from app.database.connection import (
     check_database,
     check_redis
@@ -61,6 +62,7 @@ app.include_router(extraction_router, dependencies=_protected)
 app.include_router(guidelines_router, dependencies=_protected)
 app.include_router(extraction_review_router, dependencies=_protected)
 app.include_router(exports_router, dependencies=_protected)
+app.include_router(bulk_router, dependencies=_protected)
 
 
 

@@ -89,6 +89,17 @@ Remaining: run authenticated browser end-to-end checks with a provisioned admini
 
 Remaining: export is bounded by local disk availability and client workbook feature support; there is no retention/cleanup policy or durable batch-upload manifest. Representative production workbooks and records should be exercised before relying on advanced Excel features.
 
+## Milestone 7A: Large-scale document ingestion and automated batch processing
+
+**Status (2026-12-15): implementation complete; staged verification is in progress.** See [MILESTONE_7A_REPORT.md](MILESTONE_7A_REPORT.md) and [bulk-upload-capacity.md](docs/bulk-upload-capacity.md).
+
+- Added additive PostgreSQL batch and batch-item tables, resumable individual streamed uploads, checksum duplicate detection, configurable limits and Redis upload-slot protection.
+- Added batch create/list/detail/items/start/resume/cancel/retry APIs and authorized project history.
+- Added batch worker coordination for rendering, preprocessing, recognition and extraction using existing services.
+- Added frontend batch selection, folder selection, bounded status display, duplicate policy, start/cancel/retry controls and server batch history.
+- Batch Excel export scope is integrated with the existing export engine.
+- 1,000-image AI inference throughput remains unverified; staged synthetic upload measurements and focused public-document processing will be reported separately.
+
 ## Milestone 7: Representative OCR validation and production hardening
 
 - Run the reusable benchmark runner on small representative French, Spanish, Italian, and handwriting splits only where valid references exist; reuse existing Spanish results and do not repeat full completed experiments.

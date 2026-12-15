@@ -39,6 +39,7 @@ class ExportRequest(BaseModel):
     extraction_template_id: UUID
     client_template_id: UUID | None = None
     document_id: UUID | None = None
+    batch_id: UUID | None = None
     record_ids: list[UUID] = Field(default_factory=list, max_length=50_000)
     output_filename: str = Field(default="archive-export.xlsx", min_length=1, max_length=255)
     sort_by: Literal["source_order", "newest_first"] = "source_order"

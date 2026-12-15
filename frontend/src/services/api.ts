@@ -2,6 +2,7 @@ import type {
   AuditEvent, DocumentItem, ExtractionResult, FieldDefinition, FieldSchema, Guideline,
   MeResponse, Membership, Page, Paged, ProcessingJob, Project, ProjectSummary,
   RecognitionResult, Template, User, ClientWorkbookTemplate, ExportJob,
+  BulkBatch, BulkBatchItem,
 } from '../types/api'
 
 const CSRF_KEY = 'archive.csrf'
@@ -75,6 +76,26 @@ export const api = {
   document: (id: string) => request<DocumentItem>(`/api/documents/${encodeURIComponent(id)}`),
   uploadDocument: (projectId: string, file: File, onProgress: (ratio: number) => void) =>
     upload('/api/documents/upload', { project_id: projectId, file }, onProgress),
+  createBulkBatch: (projectId: string, body: Record<string, unknown>) =>
+    request<BulkBatch>(`/api/projects/${encodeURIComponent(projectId)}/bulk-batches`, json('POST', body)),
+  bulkBatches: (projectId: string) =>
+    request<{ items: BulkBatch[]; page: number; page_size: number; total: number }>(`/api/projects/${encodeURIComponent(projectId)}/bulk-batches`),
+  bulkBatch: (batchId: string) =>
+    request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}`),
+  bulkItems: (batchId: string, page = 1, pageSize = 100) =>
+    request<{ items: BulkBatchItem[]; page: number; page_size: number; total: number }>(`/api/bulk-batches/${encodeURIComponent(batchId)}/items?page=${page}&page_size=${pageSize}`),
+  uploadBulkFile: (batchId: string, manifestIndex: number, file: File, duplicateDecision: 'record_duplicate' | 'allow_duplicate', onProgress: (ratio: number) => void) =>
+    upload<{ id: string; status: string; batch_id: string }>(`/api/bulk-batches/${encodeURIComponent(batchId)}/files`, {
+      manifest_index: String(manifestIndex),
+      duplicate_decision: duplicateDecision,
+      file,
+    }, onProgress),
+  startBulkBatch: (batchId: string) =>
+    request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/start`, json('POST')),
+  cancelBulkBatch: (batchId: string) =>
+    request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/cancel`, json('POST')),
+  retryBulkBatch: (batchId: string) =>
+    request<BulkBatch>(`/api/bulk-batches/${encodeURIComponent(batchId)}/retry`, json('POST')),
   renderDocument: (id: string) => request<{ document_id: string; total_pages: number; pages: Page[] }>(
     `/api/documents/${encodeURIComponent(id)}/render`, json('POST')),
   pages: (documentId: string) => request<Page[]>(`/api/documents/${encodeURIComponent(documentId)}/pages`),

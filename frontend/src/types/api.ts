@@ -84,6 +84,44 @@ export interface ProcessingJob {
   completed_at: string | null
   result_count?: number
 }
+export interface BulkBatch {
+  batch_id: string
+  project_id: string
+  status: string
+  progress: number
+  upload_progress: number
+  processing_progress: number
+  expected_file_count: number
+  expected_total_size: number
+  uploaded_count: number
+  failed_count: number
+  duplicate_count: number
+  processed_count: number
+  failed_processing_count: number
+  error_message: string | null
+  extraction_template_id: string | null
+  extraction_template_version: number | null
+  client_template_id: string | null
+  summary: Record<string, unknown>
+  created_at: string
+  updated_at: string
+  completed_at: string | null
+}
+export interface BulkBatchItem {
+  item_id: string
+  manifest_index: number
+  original_filename: string
+  checksum_sha256: string | null
+  file_size: number | null
+  document_id: string | null
+  status: string
+  duplicate_decision: string | null
+  duplicate_of_document_id: string | null
+  processing_status: string
+  recognition_job_id: string | null
+  extraction_job_id: string | null
+  error_message: string | null
+}
 export interface FieldDefinition {
   field_id: string
   display_name: string

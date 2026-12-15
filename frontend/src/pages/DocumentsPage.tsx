@@ -7,20 +7,23 @@ import { useAuth } from '../auth/AuthProvider'
 import { useProjectScope } from '../layouts/AppLayout'
 import { EmptyState, ErrorState, LoadingBlock, PageHeading, StatusPill } from '../components/Primitives'
 import { useToast } from '../components/Toast'
-import type { DocumentItem } from '../types/api'
+import type { BulkBatch, DocumentItem } from '../types/api'
 
 const ALLOWED = new Set(['pdf', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'])
 const MAX_BYTES = 100 * 1024 * 1024
-type UploadItem = { id: string; file: File; progress: number; status: 'queued' | 'uploading' | 'complete' | 'failed'; error?: string; documentId?: string }
 
 export function DocumentsPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
   const { project, setProjectId, canProject } = useProjectScope()
   const { isAdmin } = useAuth(); const notify = useToast(); const queryClient = useQueryClient(); const navigate = useNavigate()
   const fileInput = useRef<HTMLInputElement>(null)
-  const [uploads, setUploads] = useState<UploadItem[]>([])
+  const folderInput = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState(''); const [status, setStatus] = useState('all')
   const [dragging, setDragging] = useState(false)
+  const [bulkBatch, setBulkBatch] = useState<BulkBatch | null>(null)
+  const [bulkTemplateId, setBulkTemplateId] = useState('')
+  const [allowDuplicates, setAllowDuplicates] = useState(false)
+  const [bulkStatuses, setBulkStatuses] = useState<Array<{ name: string; status: 'queued' | 'uploading' | 'complete' | 'duplicate' | 'failed'; progress: number; error?: string }>>([])
   const [language, setLanguage] = useState<'fr' | 'es' | 'it'>((project?.languages[0] as 'fr' | 'es' | 'it') || 'fr')
   const [textMode, setTextMode] = useState<'printed' | 'handwritten'>('printed')
   const [quality, setQuality] = useState<'clear' | 'degraded'>('clear')
@@ -28,23 +31,66 @@ export function DocumentsPage() {
   const templates = useQuery({ queryKey: ['templates', projectId], queryFn: () => api.templates(projectId), enabled: !!projectId })
   useEffect(() => { if (projectId && project?.id !== projectId) setProjectId(projectId) }, [projectId, project?.id])
   useEffect(() => { const supported = project?.languages.find((item) => ['fr', 'es', 'it'].includes(item)) as 'fr' | 'es' | 'it' | undefined; if (supported) setLanguage(supported) }, [project?.id])
+  useEffect(() => {
+    if (folderInput.current) folderInput.current.setAttribute('webkitdirectory', '')
+  }, [])
+
+  const bulkHistory = useQuery({
+    queryKey: ['bulk-batches', projectId],
+    queryFn: () => api.bulkBatches(projectId),
+    enabled: !!projectId,
+  })
+  const activeBatchQuery = useQuery({
+    queryKey: ['bulk-batch', bulkBatch?.batch_id],
+    queryFn: () => api.bulkBatch(bulkBatch!.batch_id),
+    enabled: !!bulkBatch?.batch_id,
+    refetchInterval: bulkBatch && ['queued', 'processing', 'running', 'cancel_requested'].includes(bulkBatch.status) ? 2000 : false,
+  })
+  useEffect(() => {
+    if (activeBatchQuery.data) setBulkBatch(activeBatchQuery.data)
+  }, [activeBatchQuery.data])
 
   const uploadFiles = async (files: File[]) => {
-    const batch = files.map((file) => ({ id: crypto.randomUUID(), file, progress: 0,
-      status: ALLOWED.has(file.name.split('.').pop()?.toLowerCase() ?? '') && file.size <= MAX_BYTES ? 'queued' as const : 'failed' as const,
-      error: !ALLOWED.has(file.name.split('.').pop()?.toLowerCase() ?? '') ? 'Use PDF, JPEG, PNG, TIFF or WebP.' : file.size > MAX_BYTES ? 'File exceeds the 100 MB upload limit.' : undefined }))
-    setUploads((current) => [...batch, ...current].slice(0, 20))
-    for (const item of batch) {
-      if (item.status === 'failed') continue
-      setUploads((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: 'uploading' } : entry))
-      try {
-        const response = await api.uploadDocument(projectId, item.file, (progress) => setUploads((current) => current.map((entry) => entry.id === item.id ? { ...entry, progress } : entry)))
-        setUploads((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: 'complete', progress: 1, documentId: response.id } : entry))
-      } catch (error) {
-        setUploads((current) => current.map((entry) => entry.id === item.id ? { ...entry, status: 'failed', error: error instanceof Error ? error.message : 'Upload failed.' } : entry))
+    const preview = files.slice(0, 2000)
+    if (preview.length !== files.length) notify('Only the first 2,000 files can be added to one batch.', 'error')
+    const valid = preview.filter((file) => ALLOWED.has(file.name.split('.').pop()?.toLowerCase() ?? '') && file.size <= MAX_BYTES)
+    const invalidCount = preview.length - valid.length
+    if (invalidCount) notify(`${invalidCount} file${invalidCount === 1 ? '' : 's'} failed format or size validation.`, 'error')
+    if (!valid.length) return
+    const template = bulkTemplateId || undefined
+    const batch = await api.createBulkBatch(projectId, {
+      expected_file_count: valid.length,
+      expected_total_size: valid.reduce((sum, file) => sum + file.size, 0),
+      extraction_template_id: template ?? null,
+      recognition_config: { language, text_mode: textMode, quality, batch_size: 1 },
+    })
+    setBulkBatch(batch)
+    setBulkStatuses(valid.slice(0, 20).map((file) => ({ name: file.name, status: 'queued', progress: 0 })))
+    let next = 0
+    const workers = Array.from({ length: Math.min(3, valid.length) }, async () => {
+      while (next < valid.length) {
+        const index = next++
+        const file = valid[index]
+        setBulkStatuses((current) => current.map((item, i) => i === index ? { ...item, status: 'uploading' as const } : item).slice(0, 20))
+        try {
+          const result = await api.uploadBulkFile(batch.batch_id, index, file,
+            allowDuplicates ? 'allow_duplicate' : 'record_duplicate',
+            (progress) => setBulkStatuses((current) => current.map((item, i) => i === index ? { ...item, progress } : item).slice(0, 20)))
+          setBulkStatuses((current) => current.map((item, i) => i === index
+            ? { ...item, status: (result.status === 'duplicate' ? 'duplicate' : 'complete') as 'duplicate' | 'complete', progress: 1 }
+            : item).slice(0, 20))
+        } catch (error) {
+          setBulkStatuses((current) => current.map((item, i) => i === index
+            ? { ...item, status: 'failed' as const, error: error instanceof Error ? error.message : 'Upload failed.' }
+            : item).slice(0, 20))
+        }
       }
-    }
-    await queryClient.invalidateQueries({ queryKey: ['documents', projectId] })
+    })
+    await Promise.all(workers)
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['documents', projectId] }),
+      queryClient.invalidateQueries({ queryKey: ['bulk-batches', projectId] }),
+    ])
   }
   const onInput = (event: ChangeEvent<HTMLInputElement>) => { if (event.target.files) void uploadFiles(Array.from(event.target.files)); event.target.value = '' }
   const onDrop = (event: DragEvent) => { event.preventDefault(); setDragging(false); void uploadFiles(Array.from(event.dataTransfer.files)) }
@@ -71,13 +117,29 @@ export function DocumentsPage() {
     {canUpload && <div className={`dropzone ${dragging ? 'dropzone-active' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
       onDragLeave={() => setDragging(false)} onDrop={onDrop}>
       <input ref={fileInput} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff,.webp" onChange={onInput} hidden />
+      <input ref={folderInput} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff,.webp" onChange={onInput} hidden />
       <span className="dropzone-icon"><UploadCloud size={22} /></span><div className="dropzone-copy"><b>Bring documents into the archive</b><span>PDF, JPEG, PNG, TIFF or WebP · up to 100 MB each</span></div>
-      <button className="button button-secondary" onClick={() => fileInput.current?.click()}><FilePlus2 size={16} />Choose files</button>
+      <div className="row-actions"><button className="button button-secondary" onClick={() => fileInput.current?.click()}><FilePlus2 size={16} />Choose files</button><button className="button button-quiet" onClick={() => folderInput.current?.click()}><FolderOpen size={16} />Choose folder</button></div>
     </div>}
-    {uploads.length > 0 && <div className="upload-queue" aria-live="polite">{uploads.map((item) => <div className="upload-row" key={item.id}>
-      <FileText size={16} /><span>{item.file.name}</span><div className="upload-progress"><i style={{ width: `${Math.round(item.progress * 100)}%` }} /></div>
-      <small>{item.status === 'uploading' ? `${Math.round(item.progress * 100)}%` : item.status}</small>{item.error && <em>{item.error}</em>}
-    </div>)}</div>}
+    {canUpload && <section className="surface bulk-workflow">
+      <div className="bulk-workflow-head"><div><span className="eyebrow">Persistent bulk ingestion</span><h3>Batch processing</h3></div>
+        <label className="field-label">Approved extraction template
+          <select value={bulkTemplateId} onChange={(event) => setBulkTemplateId(event.target.value)}><option value="">Choose before upload</option>{approvedTemplates.map((template) => <option key={template.id} value={template.id}>{template.name} · v{template.version}</option>)}</select>
+        </label></div>
+      <label className="bulk-option"><input type="checkbox" checked={allowDuplicates} onChange={(event) => setAllowDuplicates(event.target.checked)} /> Preserve duplicate documents as separate records</label>
+      {bulkBatch && <div className="bulk-progress-card">
+        <div><b>{bulkBatch.status}</b><span>{bulkBatch.uploaded_count}/{bulkBatch.expected_file_count || bulkBatch.uploaded_count} uploaded · {bulkBatch.duplicate_count} duplicates · {bulkBatch.processed_count} processed</span></div>
+        <div className="upload-progress full-progress"><i style={{ width: `${bulkBatch.progress}%` }} /></div>
+        {bulkBatch.error_message && <em>{bulkBatch.error_message}</em>}
+        <div className="row-actions">
+          <button className="button button-primary button-small" disabled={!bulkTemplateId || !['uploading', 'failed', 'completed'].includes(bulkBatch.status) || bulkBatch.uploaded_count === 0} onClick={async () => { try { setBulkBatch(await api.startBulkBatch(bulkBatch.batch_id)); await queryClient.invalidateQueries({ queryKey: ['bulk-batches', projectId] }) } catch (error) { notify(error instanceof Error ? error.message : 'Could not start batch', 'error') } }}>Start processing</button>
+          <button className="button button-secondary button-small" disabled={['completed', 'cancelled'].includes(bulkBatch.status)} onClick={async () => setBulkBatch(await api.cancelBulkBatch(bulkBatch.batch_id))}>Cancel batch</button>
+          <button className="button button-quiet button-small" disabled={!['failed', 'cancelled'].includes(bulkBatch.status)} onClick={async () => setBulkBatch(await api.retryBulkBatch(bulkBatch.batch_id))}>Retry failed</button>
+        </div>
+      </div>}
+      {bulkStatuses.length > 0 && <div className="upload-queue">{bulkStatuses.slice(0, 20).map((item, index) => <div className="upload-row" key={`${item.name}-${index}`}><FileText size={16} /><span>{item.name}</span><div className="upload-progress"><i style={{ width: `${Math.round(item.progress * 100)}%` }} /></div><small>{item.status === 'uploading' ? `${Math.round(item.progress * 100)}%` : item.status}</small>{item.error && <em>{item.error}</em>}</div>)}</div>}
+      {bulkHistory.data?.items.length ? <div className="bulk-history"><span className="eyebrow">Recent batches</span>{bulkHistory.data.items.slice(0, 10).map((item) => <button key={item.batch_id} className="bulk-history-row" onClick={async () => setBulkBatch(await api.bulkBatch(item.batch_id))}><b>{item.status}</b><span>{item.uploaded_count} uploaded · {item.processed_count} processed</span><small>{new Date(item.created_at).toLocaleString()}</small></button>)}</div> : null}
+    </section>}
     <section className="processing-controls">
       <div><span className="eyebrow">Recognition settings</span><div className="processing-selects">
         <label className="field-label">Language<select value={language} onChange={(event) => setLanguage(event.target.value as 'fr' | 'es' | 'it')}>

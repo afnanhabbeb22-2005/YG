@@ -117,6 +117,7 @@ class Document(Base):
     file_type: Mapped[str] = mapped_column(String(100))
 
     file_size: Mapped[int] = mapped_column(BigInteger)
+    checksum_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
 
     total_pages: Mapped[int] = mapped_column(
         Integer, default=0
@@ -410,6 +411,60 @@ class ExportJob(Base):
     summary: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BulkUploadBatch(Base):
+    """Persistent logical batch for resumable large-document ingestion."""
+    __tablename__ = "bulk_upload_batches"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    extraction_template_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("extraction_templates.id", ondelete="SET NULL"))
+    extraction_template_version: Mapped[int | None] = mapped_column(Integer)
+    client_template_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("client_workbook_templates.id", ondelete="SET NULL"))
+    recognition_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    expected_file_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expected_total_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    uploaded_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    processed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_processing_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="uploading")
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    upload_progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    processing_progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BulkUploadItem(Base):
+    """One persistent file entry in a logical upload batch."""
+    __tablename__ = "bulk_upload_items"
+    __table_args__ = (UniqueConstraint("batch_id", "manifest_index", name="uq_bulk_item_manifest_index"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    batch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bulk_upload_batches.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
+    duplicate_of_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
+    manifest_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(500), nullable=False)
+    checksum_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    file_size: Mapped[int | None] = mapped_column(BigInteger)
+    storage_path: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    duplicate_decision: Mapped[str | None] = mapped_column(String(30))
+    processing_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    recognition_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("processing_jobs.id", ondelete="SET NULL"))
+    extraction_job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("processing_jobs.id", ondelete="SET NULL"))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class ExtractionAuditEvent(Base):

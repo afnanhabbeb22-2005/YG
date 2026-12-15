@@ -16,11 +16,13 @@ from uuid import UUID
 from sqlalchemy import select, update
 
 from app.database.connection import SessionLocal, redis_client
-from app.database.models import ExportJob, ProcessingJob
+from app.database.models import ExportJob, ProcessingJob, BulkUploadBatch
 from app.services.ocr.job_service import RecognitionJobService
 from app.services.ocr.recognition_service import recognition_service
 from app.services.extraction.job_service import extraction_job_service
 from app.api.exports import EXPORT_QUEUE, next_queued_export_id, process_export
+from app.api.bulk import BATCH_QUEUE
+from app.services.bulk_processor import bulk_processor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("recognition-worker")
@@ -54,7 +56,13 @@ def next_queued_id():
                          .where(ProcessingJob.job_type.in_(["recognition", "extraction"]),
                                 ProcessingJob.status == "queued")
                          .order_by(ProcessingJob.created_at))
-        return job_id or next_queued_export_id(db)
+        if job_id:
+            return job_id
+        export_id = next_queued_export_id(db)
+        if export_id:
+            return export_id
+        return db.scalar(select(BulkUploadBatch.id).where(
+            BulkUploadBatch.status == "queued").order_by(BulkUploadBatch.created_at))
     finally:
         db.close()
 
@@ -64,6 +72,9 @@ def execute(job_id: UUID, worker_id: str):
     if claimed is None:
         db = SessionLocal()
         try:
+            batch = db.get(BulkUploadBatch, job_id)
+            if batch is not None:
+                return bulk_processor.process(db, job_id)
             result = db.execute(update(ExportJob).where(
                 ExportJob.id == job_id, ExportJob.status == "queued").values(
                 status="running", progress=1, error_message=None))
@@ -138,6 +149,11 @@ def main():
         for row in stale_exports:
             row.status, row.progress = "queued", 0
             redis_client.lpush(EXPORT_QUEUE, str(row.id))
+        stale_batches = db.scalars(select(BulkUploadBatch).where(
+            BulkUploadBatch.status.in_(["running", "processing"]))).all()
+        for row in stale_batches:
+            row.status, row.progress = "queued", 0
+            redis_client.lpush(BATCH_QUEUE, str(row.id))
         db.commit()
     finally:
         db.close()
@@ -155,7 +171,7 @@ def main():
                 completed, _ = wait(futures, return_when=FIRST_COMPLETED)
                 futures.difference_update(completed)
                 continue
-            item = redis_client.brpop((jobs.QUEUE, EXPORT_QUEUE), timeout=1)
+            item = redis_client.brpop((jobs.QUEUE, EXPORT_QUEUE, BATCH_QUEUE), timeout=1)
             job_id = None
             if item:
                 try:
