@@ -1,0 +1,21 @@
+**/.env
+**/.env.*
+!.env.example
+*.pyc
+**/__pycache__/
+.venv/
+**/.venv/
+__pycache__/
+# Private document storage
+/storage/
+
+# Model weights and datasets
+/models/
+/datasets/
+
+# Generated files
+*.log
+/frontend/node_modules/
+/frontend/dist/
+/frontend/tsconfig.tsbuildinfo
+
